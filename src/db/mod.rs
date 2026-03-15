@@ -64,7 +64,6 @@ pub fn init_db(conn: &Connection) -> SqliteResult<()> {
         
         CREATE INDEX IF NOT EXISTS idx_memories_session ON memories(session_id);
         CREATE INDEX IF NOT EXISTS idx_memories_category ON memories(category);
-        CREATE INDEX IF NOT EXISTS idx_memories_memory_category ON memories(memory_category);
         CREATE INDEX IF NOT EXISTS idx_memories_importance ON memories(importance DESC);
         CREATE INDEX IF NOT EXISTS idx_memories_created ON memories(created_at DESC);
         CREATE INDEX IF NOT EXISTS idx_memories_content ON memories(content);
@@ -291,7 +290,8 @@ pub fn migrate_db(conn: &Connection) -> SqliteResult<()> {
     }
     if !has_memory_category {
         conn.execute("ALTER TABLE memories ADD COLUMN memory_category TEXT NOT NULL DEFAULT 'general'", [])?;
-        info!("   Added memory_category column");
+        conn.execute("CREATE INDEX IF NOT EXISTS idx_memories_memory_category ON memories(memory_category)", [])?;
+        info!("   Added memory_category column and index");
     }
     if !has_last_ranked {
         conn.execute("ALTER TABLE memories ADD COLUMN last_ranked TEXT", [])?;
