@@ -854,9 +854,9 @@ impl Brain {
         Ok(count)
     }
 
-    pub async fn build_context(&self, query: &str, max_tokens: i64, _min_importance: f32) -> Result<serde_json::Value> {
+    pub async fn build_context(&self, query: &str, max_tokens: i64, min_importance: f32) -> Result<serde_json::Value> {
         // Try semantic search first
-        let semantic_result = self.semantic_search(query, 50, 0.3).await;
+        let semantic_result = self.semantic_search(query, 50, min_importance).await;
         
         // If semantic search returns poor results, fall back to keyword search with human-like scoring
         let memories = match semantic_result {

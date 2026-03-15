@@ -35,15 +35,10 @@ pub async fn api_key_auth(
         .ok()
         .filter(|k| !k.is_empty())
         .or_else(|| {
-            // Fall back to user config file
-            // Note: We use blocking_read here since middleware can't be async for State
-            // This is safe because config reads are fast and infrequent
-            let config_guard = user_config.try_read();
-            config_guard
-                .as_ref()
-                .ok()
-                .and_then(|cfg| cfg.api_key.clone())
-                .filter(|k| !k.is_empty())
+            // Fall back to user config file using blocking read
+            // This is safe because config reads are fast
+            let config_guard = user_config.blocking_read();
+            config_guard.api_key.clone().filter(|k| !k.is_empty())
         });
 
     // If no API key is configured, allow all requests (development mode)

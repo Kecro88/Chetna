@@ -653,7 +653,7 @@ async function runSynthesize() {{
 
         if (data.success) {{
             resultsDiv.className = 'message success';
-            let html = '✅ ' + data.message;
+            let html = '✅ ' + escapeHtml(data.message);
             if (data.syntheses && data.syntheses.length > 0) {{
                 html += '<div style="margin-top:0.75rem;padding:0.75rem;background:#0a1a2a;border-radius:6px;border:1px solid #1a2a3a">';
                 html += '<div style="color:#60a5fa;font-size:0.85rem;margin-bottom:0.5rem">📝 Created Insights:</div>';
@@ -669,9 +669,9 @@ async function runSynthesize() {{
             showToast('Synthesis complete: ' + data.syntheses_created + ' insights created', 'success');
         }} else {{
             resultsDiv.className = 'message error';
-            resultsDiv.innerHTML = '❌ ' + data.message;
+            resultsDiv.innerHTML = '❌ ' + escapeHtml(data.message);
             if (data.warnings && data.warnings.length > 0) {{
-                resultsDiv.innerHTML += '<div style="margin-top:0.5rem;color:#fbbf24;font-size:0.8rem">' + data.warnings.join('<br>') + '</div>';
+                resultsDiv.innerHTML += '<div style="margin-top:0.5rem;color:#fbbf24;font-size:0.8rem">' + data.warnings.map(w => escapeHtml(w)).join('<br>') + '</div>';
             }}
             showToast(data.message, 'error');
         }}

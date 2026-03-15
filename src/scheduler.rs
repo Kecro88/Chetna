@@ -4,7 +4,7 @@ use crate::db::brain::Brain;
 use crate::config_file::UserConfig;
 use std::sync::Arc;
 use tokio::sync::{Mutex, watch};
-use tokio::time::{interval, Duration};
+use tokio::time::Duration;
 use tracing::{info, warn};
 
 pub struct Scheduler {
@@ -58,10 +58,8 @@ impl Scheduler {
                     Duration::from_secs(86400)
                 };
 
-                let mut ticker = interval(interval_duration);
-
                 tokio::select! {
-                    _ = ticker.tick() => {}
+                    _ = tokio::time::sleep(interval_duration) => {}
                     result = rx.changed() => {
                         if result.is_ok() {
                             let _ = rx.borrow();

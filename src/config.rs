@@ -163,9 +163,10 @@ impl Config {
     /// Load configuration from environment variables
     /// Looks for .env in ./ChetnaData/ first, then falls back to current directory
     pub fn from_env() -> anyhow::Result<Self> {
-        // Try loading from ChetnaData/.env first
+        // Load .env files - both attempts are fine, dotenv handles duplicates
+        // First: ChetnaData/.env (preferred for data directory deployment)
         let _ = dotenv::from_filename("ChetnaData/.env").ok();
-        // Fall back to .env in current directory if not found
+        // Second: .env in current directory (fallback)
         let _ = dotenv::dotenv().ok();
 
         let host = env::var("CHETNA_HOST").unwrap_or_else(|_| "127.0.0.1".to_string());
