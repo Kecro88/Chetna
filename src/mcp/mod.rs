@@ -288,12 +288,25 @@ impl McpServer {
                 let brain = &self.brain;
                 
                 let content = params.get("content").and_then(|v| v.as_str()).unwrap_or("");
+                
+                if content.is_empty() {
+                    return McpResponse { result: None, error: Some("Content cannot be empty".to_string()), id: request.id };
+                }
+                if content.len() > 50000 {
+                    return McpResponse { result: None, error: Some("Content too long (max 50000 chars)".to_string()), id: request.id };
+                }
+                
                 let importance = params.get("importance").and_then(|v| v.as_f64()).unwrap_or(0.5) as f32;
                 let valence = params.get("valence").and_then(|v| v.as_f64()).unwrap_or(0.0) as f32;
                 let arousal = params.get("arousal").and_then(|v| v.as_f64()).unwrap_or(0.0) as f32;
                 let tags: Vec<String> = params.get("tags").and_then(|v| v.as_array())
                     .map(|arr| arr.iter().filter_map(|v| v.as_str().map(String::from)).collect())
                     .unwrap_or_default();
+                
+                if tags.len() > 50 {
+                    return McpResponse { result: None, error: Some("Too many tags (max 50)".to_string()), id: request.id };
+                }
+                
                 let memory_type = params.get("memory_type").and_then(|v| v.as_str()).unwrap_or("fact");
                 let category = params.get("category").and_then(|v| v.as_str()).unwrap_or("fact");
                 let session_id = params.get("session_id").and_then(|v| v.as_str());

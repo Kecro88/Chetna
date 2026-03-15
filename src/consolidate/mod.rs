@@ -177,24 +177,20 @@ impl Consolidator {
     }
 
     async fn strengthen_memory(&self, id: &str, importance_boost: f32, arousal_boost: f32) -> Result<()> {
-        // Get current memory
         let memory = self.brain.get_memory(id).await?;
 
-        // Calculate new values
         let new_importance = (memory.importance as f32 + importance_boost).min(1.0);
         let new_arousal = (memory.arousal as f32 + arousal_boost).min(1.0);
 
-        // Note: Direct database update would go here, but Connection is not Clone
-        // For now, this is a placeholder that logs the update
-        tracing::debug!("Would strengthen memory {}: importance={:.2}, arousal={:.2}", id, new_importance, new_arousal);
+        self.brain.update_memory_importance_and_arousal(id, new_importance as f64, new_arousal as f64, "consolidation").await?;
 
+        tracing::debug!("Strengthened memory {}: importance={:.2}, arousal={:.2}", id, new_importance, new_arousal);
         Ok(())
     }
 
     async fn mark_consolidated(&self, id: &str) -> Result<()> {
-        // Note: Direct database update would go here, but Connection is not Clone
-        // For now, this is a placeholder that logs the consolidation
-        tracing::debug!("Would mark memory {} as consolidated", id);
+        self.brain.mark_memory_consolidated(id).await?;
+        tracing::debug!("Marked memory {} as consolidated", id);
         Ok(())
     }
 

@@ -14,7 +14,7 @@ pub async fn api_key_auth(req: Request, next: Next) -> Result<Response, StatusCo
     let uri = req.uri();
     
     // Skip auth for health check, root, and static content
-    let public_paths = ["/health", "/", "/memories", "/skills", "/sessions", "/settings"];
+    let public_paths = ["/health", "/"];
     if public_paths.iter().any(|p| uri.path() == *p) {
         return Ok(next.run(req).await);
     }

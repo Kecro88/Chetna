@@ -6,7 +6,26 @@ A hyper-fast, standalone memory system written in Rust that combines the best of
 
 ---
 
-## Features
+## Recent Improvements
+
+### Security
+- **API Authentication** - Web dashboard and API endpoints are now protected. Only `/health` and `/` are public.
+- **API Key Methods** - Added clear methods: `get_embedding_api_key()`, `get_llm_api_key()`, `get_user_auth_api_key()`
+
+### Reliability
+- **Error Logging** - API errors are now properly logged for debugging
+- **Graceful Shutdown** - Scheduler now stops immediately on shutdown signal (no waiting for interval)
+- **MCP Validation** - Content length (max 50000) and tag count (max 50) validation added
+
+### Performance
+- **Semantic Search** - Uses batch processing (1000 memories/batch, max 10000) to prevent OOM with large datasets
+- **Database Index** - Added index on `memory_category` for faster filtering
+
+### Memory Intelligence
+- **Ebbinghaus Formula** - Fixed! Access count now *multiplies* protection (not adds), matching neuroscience model
+- **Consolidation** - REM consolidation now actually updates memory importance/arousal in database
+
+---
 
 ### Core Memory
 - **Semantic Search** - Find memories by meaning, not just keywords (0.3 similarity threshold)
@@ -23,9 +42,9 @@ A hyper-fast, standalone memory system written in Rust that combines the best of
 - **Model Selector** - Choose embedding model via API or web UI
 
 ### Memory Intelligence
-- **REM Consolidation** - Neuroscience-inspired memory consolidation
+- **REM Consolidation** - Neuroscience-inspired memory consolidation (now fully functional)
 - **LLM Re-scoring** - Use LLM to re-evaluate memory importance
-- **Ebbinghaus Decay** - Time-based importance decay formula
+- **Ebbinghaus Decay** - Time-based importance decay formula (fixed: access count multiplies protection)
 - **Auto-Scoring** - Keyword-based importance/valence/arousal scoring
 - **Memory Relationships** - Track connections (related, similar, contradicts, supports, etc.)
 - **Context Building** - Token-limited context for AI prompts
@@ -34,6 +53,7 @@ A hyper-fast, standalone memory system written in Rust that combines the best of
 - **Session Cache** - LRU cache for hot memories (~90% hit rate)
 - **FTS5 Search** - Full-text keyword search
 - **Async/Await** - Non-blocking operations
+- **Batch Processing** - Semantic search scales to millions of memories
 
 ### Multi-Modal
 - **Image Support** - Store image memories with metadata
@@ -106,6 +126,34 @@ cargo run
 ```
 
 Server starts at `http://localhost:1987`
+
+---
+
+## Authentication
+
+### Enabling API Authentication
+
+Set the `CHETNA_API_KEY` environment variable to enable authentication:
+
+```bash
+# .env file
+CHETNA_API_KEY=your-secret-api-key
+```
+
+### Making Authenticated Requests
+
+```bash
+curl http://localhost:1987/api/memory \
+  -H "Authorization: Bearer your-secret-api-key"
+```
+
+### Public Endpoints
+
+When authentication is enabled, these endpoints remain public:
+- `GET /health` - Health check
+- `GET /` - Root page
+
+All other endpoints require `Authorization: Bearer <API_KEY>` header.
 
 ---
 
@@ -963,6 +1011,12 @@ Chetna implements MCP for seamless integration with AI agents.
 }
 ```
 
+### MCP Validation
+
+The MCP server validates input parameters:
+- `content`: Required, max 50,000 characters
+- `tags`: Max 50 tags
+
 ### Available MCP Tools
 
 #### Memory Tools
@@ -1158,6 +1212,7 @@ await fetch('http://localhost:1987/mcp', {
 |----------|---------|-------------|
 | `CHETNA_PORT` | 1987 | Server port |
 | `CHETNA_DB_PATH` | ./data/chetna.db | Database path |
+| `CHETNA_API_KEY` | - | API key for authentication (optional) |
 | `EMBEDDING_PROVIDER` | ollama | ollama, openai, google, openrouter |
 | `EMBEDDING_MODEL` | nomic-embed-text | Model name |
 | `EMBEDDING_API_KEY` | - | API key for cloud providers |

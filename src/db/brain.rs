@@ -419,10 +419,10 @@ impl Brain {
     }
 
     /// Semantic search using embeddings - finds memories with similar meaning
+    /// Uses batch processing to prevent OOM with large datasets
     pub async fn semantic_search(&self, query: &str, limit: i64, min_similarity: f32) -> Result<Vec<Memory>> {
         let limit = limit.min(MAX_SEMANTIC_SEARCH_RESULTS);
         
-        // Create embedding for the query
         let query_embedding = match &self.embedder {
             Some(emb) => emb.embed(query).await?,
             None => return self.keyword_search(query, limit).await,
@@ -431,35 +431,47 @@ impl Brain {
         let query_vector = query_embedding.vector;
         let now = chrono::Utc::now();
 
-        // Fetch memories with embeddings (paginated with limit to prevent OOM)
-        let memories = self.list_memories_with_embeddings_paginated(limit * 2).await?;
-
-        // Calculate human-like recall scores
-        let mut scored_memories: Vec<(Memory, f32)> = memories
-            .into_iter()
-            .filter_map(|mem| {
-                if let Some(ref emb) = mem.embedding {
-                    let similarity = Embedder::cosine_similarity(&query_vector, emb);
-                    
-                    // Skip if similarity is too low (not relevant at all)
-                    if similarity < min_similarity * 0.5 {
-                        return None;
+        const BATCH_SIZE: i64 = 1000;
+        const MAX_TOTAL: i64 = 10000;
+        
+        let mut all_scored: Vec<(Memory, f32)> = Vec::new();
+        let mut offset = 0;
+        
+        while offset < MAX_TOTAL {
+            let batch = self.list_memories_with_embeddings_paginated_offset(BATCH_SIZE, offset).await?;
+            if batch.is_empty() {
+                break;
+            }
+            
+            let scored_batch: Vec<(Memory, f32)> = batch
+                .into_iter()
+                .filter_map(|mem| {
+                    if let Some(ref emb) = mem.embedding {
+                        let similarity = Embedder::cosine_similarity(&query_vector, emb);
+                        
+                        if similarity < min_similarity * 0.5 {
+                            return None;
+                        }
+                        
+                        let recall_score = Self::calculate_recall_score(&mem, similarity, &now);
+                        return Some((mem, recall_score));
                     }
-                    
-                    // Calculate combined recall score like human brain
-                    let recall_score = Self::calculate_recall_score(&mem, similarity, &now);
-                    
-                    return Some((mem, recall_score));
-                }
-                None
-            })
-            .collect();
+                    None
+                })
+                .collect();
+            
+            all_scored.extend(scored_batch);
+            
+            if all_scored.len() >= (limit as usize) * 2 {
+                break;
+            }
+            
+            offset += BATCH_SIZE;
+        }
 
-        // Sort by recall score (human-like: important + relevant + recent)
-        scored_memories.sort_by(|a, b| b.1.partial_cmp(&a.1).unwrap_or(std::cmp::Ordering::Equal));
+        all_scored.sort_by(|a, b| b.1.partial_cmp(&a.1).unwrap_or(std::cmp::Ordering::Equal));
 
-        // Return top results
-        Ok(scored_memories.into_iter().take(limit as usize).map(|(m, _)| m).collect())
+        Ok(all_scored.into_iter().take(limit as usize).map(|(m, _)| m).collect())
     }
 
     /// Find related memories - memories that are semantically similar to a given memory
@@ -500,14 +512,18 @@ impl Brain {
     /// List memories with embeddings (paginated) - used for semantic search
     /// Now properly filters out deleted memories
     async fn list_memories_with_embeddings_paginated(&self, limit: i64) -> Result<Vec<Memory>> {
+        self.list_memories_with_embeddings_paginated_offset(limit, 0).await
+    }
+
+    async fn list_memories_with_embeddings_paginated_offset(&self, limit: i64, offset: i64) -> Result<Vec<Memory>> {
         let conn = self.conn.clone();
         let limit = limit.min(MAX_SEMANTIC_SEARCH_RESULTS);
         Ok(tokio::task::spawn_blocking(move || {
             let conn = conn.blocking_lock();
             let mut stmt = conn.prepare(
-                "SELECT id, session_id, category, key, content, importance, emotional_tone, arousal, embedding, embedding_model, tags, memory_type, access_count, last_accessed, created_at, updated_at, consolidated, last_consolidated, source, source_tool, scope, deleted_at, is_pinned, memory_category, last_ranked, rank_source FROM memories WHERE deleted_at IS NULL AND embedding IS NOT NULL ORDER BY created_at DESC LIMIT ?1"
+                "SELECT id, session_id, category, key, content, importance, emotional_tone, arousal, embedding, embedding_model, tags, memory_type, access_count, last_accessed, created_at, updated_at, consolidated, last_consolidated, source, source_tool, scope, deleted_at, is_pinned, memory_category, last_ranked, rank_source FROM memories WHERE deleted_at IS NULL AND embedding IS NOT NULL ORDER BY created_at DESC LIMIT ?1 OFFSET ?2"
             )?;
-            let rows = stmt.query_map(params![limit], row_to_memory)?;
+            let rows = stmt.query_map(params![limit, offset], row_to_memory)?;
             rows.collect::<Result<Vec<_>, _>>()
         }).await??)
     }
@@ -1274,6 +1290,35 @@ impl Brain {
         }).await??)
     }
 
+    pub async fn update_memory_importance_and_arousal(&self, id: &str, importance: f64, arousal: f64, rank_source: &str) -> Result<()> {
+        let conn = self.conn.clone();
+        let id = id.to_string();
+        let rank_source = rank_source.to_string();
+        let now = chrono::Utc::now().to_rfc3339();
+        Ok(tokio::task::spawn_blocking(move || {
+            let conn = conn.blocking_lock();
+            conn.execute(
+                "UPDATE memories SET importance = ?1, arousal = ?2, last_ranked = ?3, rank_source = ?4 WHERE id = ?5",
+                params![importance, arousal, now, rank_source, id],
+            )?;
+            Ok::<_, rusqlite::Error>(())
+        }).await??)
+    }
+
+    pub async fn mark_memory_consolidated(&self, id: &str) -> Result<()> {
+        let conn = self.conn.clone();
+        let id = id.to_string();
+        let now = chrono::Utc::now().to_rfc3339();
+        Ok(tokio::task::spawn_blocking(move || {
+            let conn = conn.blocking_lock();
+            conn.execute(
+                "UPDATE memories SET consolidated = 1, last_consolidated = ?1 WHERE id = ?2",
+                params![now, id],
+            )?;
+            Ok::<_, rusqlite::Error>(())
+        }).await??)
+    }
+
     pub async fn consolidate_memories_llm(&self, limit: i64) -> Result<(i64, i64)> {
         let config = match self.config.lock() {
             Ok(c) => c.clone(),
@@ -1397,7 +1442,8 @@ impl Brain {
             let base_decay = (-hours_since_creation / stability).exp();
             let access_boost = (memory.access_count as f64 * 0.02).min(0.5);
 
-            let new_importance = (memory.importance * base_decay + access_boost).clamp(0.01, 1.0);
+            let access_protection = 1.0 + access_boost;
+            let new_importance = (memory.importance * base_decay * access_protection).clamp(0.01, 1.0);
 
             if (new_importance - memory.importance).abs() > 0.01
                 && self.update_memory_importance(&memory.id, new_importance, "decay").await.is_ok() {

@@ -277,11 +277,30 @@ impl Config {
         }
     }
 
-    /// Get API key for authentication (returns None if not configured)
+    /// Get provider API key (embedding or LLM) for external service calls
+    #[deprecated(
+        since = "0.1.0",
+        note = "Use get_embedding_api_key() or get_llm_api_key() instead"
+    )]
     pub fn get_api_key(&self) -> Option<&str> {
         self.embedding_api_key
             .as_deref()
             .or(self.llm_api_key.as_deref())
+    }
+
+    /// Get embedding provider API key
+    pub fn get_embedding_api_key(&self) -> Option<&str> {
+        self.embedding_api_key.as_deref()
+    }
+
+    /// Get LLM provider API key  
+    pub fn get_llm_api_key(&self) -> Option<&str> {
+        self.llm_api_key.as_deref()
+    }
+
+    /// Get user authentication API key (for authenticating to Chetna itself)
+    pub fn get_user_auth_api_key(&self) -> Option<&str> {
+        self.api_key.as_deref()
     }
 }
 

@@ -7,10 +7,17 @@ use axum::{
 use std::sync::Arc;
 use serde::{Deserialize, Serialize};
 use crate::{Brain, cache::SessionCache, config_file::UserConfig};
+use tracing::error;
 
 const MAX_CONTENT_LENGTH: usize = 50_000;
 const MAX_TAGS: usize = 50;
 const MAX_TAG_LENGTH: usize = 100;
+
+fn map_err<T>(err: T) -> StatusCode 
+where T: std::fmt::Debug {
+    error!("Database error: {:?}", err);
+    StatusCode::INTERNAL_SERVER_ERROR
+}
 
 pub fn router(_brain: Arc<Brain>) -> Router<(Arc<Brain>, Arc<SessionCache>, Arc<tokio::sync::RwLock<UserConfig>>)> {
     Router::new()
@@ -109,9 +116,9 @@ async fn list_memories(State((brain, _, _)): State<(Arc<Brain>, Arc<SessionCache
     let category = params.category;
 
     let memories = if let Some(cat) = category {
-        brain.list_memories_by_category(&cat, limit).await.map_err(|_| StatusCode::INTERNAL_SERVER_ERROR)?
+        brain.list_memories_by_category(&cat, limit).await.map_err(map_err)?
     } else {
-        brain.list_memories(limit).await.map_err(|_| StatusCode::INTERNAL_SERVER_ERROR)?
+        brain.list_memories(limit).await.map_err(map_err)?
     };
 
     Ok(Json(memories.into_iter().map(|m| MemoryResponse {
@@ -353,7 +360,7 @@ async fn search_memories(
     Query(params): Query<SearchRequest>,
 ) -> Result<Json<Vec<MemoryResponse>>, StatusCode> {
     let limit = params.limit.unwrap_or(20);
-    let memories = brain.search_memories(&params.query, limit).await.map_err(|_| StatusCode::INTERNAL_SERVER_ERROR)?;
+    let memories = brain.search_memories(&params.query, limit).await.map_err(map_err)?;
 
     Ok(Json(memories.into_iter().map(|m| MemoryResponse {
         id: m.id,
@@ -411,7 +418,7 @@ async fn semantic_search(
     let limit = params.limit.unwrap_or(20);
     let min_sim = params.min_similarity.unwrap_or(0.7);
 
-    let memories = brain.semantic_search(&params.query, limit, min_sim).await.map_err(|_| StatusCode::INTERNAL_SERVER_ERROR)?;
+    let memories = brain.semantic_search(&params.query, limit, min_sim).await.map_err(map_err)?;
 
     Ok(Json(memories.into_iter().map(|m| MemoryResponse {
         id: m.id,

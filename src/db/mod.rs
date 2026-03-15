@@ -1,7 +1,7 @@
 //! Database module - SQLite schema and migrations
 
 pub mod brain;
-pub mod search;
+mod search;
 pub mod embedding;
 pub mod relationships;
 
@@ -60,6 +60,7 @@ pub fn init_db(conn: &Connection) -> SqliteResult<()> {
         
         CREATE INDEX IF NOT EXISTS idx_memories_session ON memories(session_id);
         CREATE INDEX IF NOT EXISTS idx_memories_category ON memories(category);
+        CREATE INDEX IF NOT EXISTS idx_memories_memory_category ON memories(memory_category);
         CREATE INDEX IF NOT EXISTS idx_memories_importance ON memories(importance DESC);
         CREATE INDEX IF NOT EXISTS idx_memories_created ON memories(created_at DESC);
         CREATE INDEX IF NOT EXISTS idx_memories_content ON memories(content);
