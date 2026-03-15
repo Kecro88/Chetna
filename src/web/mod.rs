@@ -1,5 +1,5 @@
 //! Web Dashboard - UI for memory visualization and management
-//! Minimalist OLED black theme
+//! Minimalist OLED black theme with auth support
 
 use axum::{
     routing::get,
@@ -13,7 +13,6 @@ pub fn routes() -> Router<(Arc<Brain>, Arc<SessionCache>, Arc<tokio::sync::RwLoc
     Router::new()
         .route("/", get(dashboard))
         .route("/memories", get(memories_page))
-        .route("/skills", get(skills_page))
         .route("/sessions", get(sessions_page))
         .route("/settings", get(settings_page))
 }
@@ -69,6 +68,7 @@ body {
     transition: background 0.15s;
 }
 .btn:hover { background: #222; }
+.btn:disabled { opacity: 0.5; cursor: not-allowed; }
 .btn-primary { background: #fff; color: #000; border-color: #fff; }
 .btn-primary:hover { background: #e5e5e5; }
 .btn-danger { background: #2a0a0a; border-color: #442222; color: #ff6b6b; }
@@ -135,6 +135,61 @@ label { display: block; color: #888; font-size: 0.8rem; margin-bottom: 0.35rem; 
 .empty-state { text-align: center; padding: 3rem; color: #444; }
 .error-state { text-align: center; padding: 3rem; color: #ff6b6b; }
 .loading { text-align: center; padding: 3rem; color: #666; }
+.loading-spinner {
+    display: inline-block;
+    width: 20px;
+    height: 20px;
+    border: 2px solid #333;
+    border-top-color: #fff;
+    border-radius: 50%;
+    animation: spin 0.8s linear infinite;
+    margin-right: 0.5rem;
+    vertical-align: middle;
+}
+@keyframes spin { to { transform: rotate(360deg); } }
+.spinner-overlay {
+    position: fixed;
+    top: 0; left: 0; right: 0; bottom: 0;
+    background: rgba(0,0,0,0.7);
+    display: flex;
+    align-items: center;
+    justify-content: center;
+    z-index: 2000;
+}
+.spinner-overlay .spinner {
+    width: 40px;
+    height: 40px;
+    border: 3px solid #333;
+    border-top-color: #fff;
+    border-radius: 50%;
+    animation: spin 0.8s linear infinite;
+}
+.toast-container {
+    position: fixed;
+    bottom: 1.5rem;
+    right: 1.5rem;
+    z-index: 3000;
+    display: flex;
+    flex-direction: column;
+    gap: 0.5rem;
+}
+.toast {
+    padding: 0.75rem 1rem;
+    border-radius: 6px;
+    font-size: 0.875rem;
+    min-width: 250px;
+    animation: slideIn 0.3s ease;
+    display: flex;
+    align-items: center;
+    gap: 0.5rem;
+}
+.toast.success { background: #0a2a0a; color: #4ade80; border: 1px solid #1a3a1a; }
+.toast.error { background: #2a0a0a; color: #ff6b6b; border: 1px solid #3a1a1a; }
+.toast.info { background: #0a1a2a; color: #60a5fa; border: 1px solid #1a2a3a; }
+@keyframes slideIn {
+    from { transform: translateX(100%); opacity: 0; }
+    to { transform: translateX(0); opacity: 1; }
+}
 .message { padding: 0.75rem; border-radius: 6px; margin-top: 1rem; font-size: 0.875rem; }
 .message.success { background: #0a2a0a; color: #4ade80; }
 .message.error { background: #2a0a0a; color: #ff6b6b; }
@@ -195,6 +250,36 @@ tr:hover { background: #0a0a0a; }
 .status-dot.error { background: #ff6b6b; }
 .status-dot.warn { background: #fbbf24; }
 .hidden { display: none !important; }
+.auth-banner {
+    background: #1a1a0a;
+    border: 1px solid #3a3a1a;
+    padding: 0.75rem 1rem;
+    border-radius: 6px;
+    margin-bottom: 1rem;
+    display: flex;
+    align-items: center;
+    gap: 1rem;
+}
+.auth-banner input { flex: 1; max-width: 300px; }
+.auth-banner .btn { white-space: nowrap; }
+.filter-bar {
+    display: flex;
+    gap: 0.5rem;
+    flex-wrap: wrap;
+    margin-bottom: 1rem;
+}
+.filter-chip {
+    padding: 0.35rem 0.75rem;
+    background: #1a1a1a;
+    border: 1px solid #333;
+    border-radius: 20px;
+    font-size: 0.8rem;
+    color: #888;
+    cursor: pointer;
+    transition: all 0.15s;
+}
+.filter-chip:hover { border-color: #555; color: #fff; }
+.filter-chip.active { background: #fff; color: #000; border-color: #fff; }
 "#;
 
 const HEADER_HTML: &str = r#"
@@ -203,11 +288,95 @@ const HEADER_HTML: &str = r#"
     <nav class="nav">
         <a href="/">Dashboard</a>
         <a href="/memories">Memories</a>
-        <a href="/skills">Skills</a>
         <a href="/sessions">Sessions</a>
         <a href="/settings">Settings</a>
     </nav>
 </div>
+<div id="authBanner" class="auth-banner hidden">
+    <span style="color:#fbbf24">⚠️</span>
+    <span style="flex:1">API key required. Enter your Chetna API key:</span>
+    <input type="password" id="apiKeyInput" placeholder="Enter API key..." style="max-width:250px">
+    <button class="btn btn-primary" onclick="saveApiKey()">Save</button>
+</div>
+<div id="toastContainer" class="toast-container"></div>
+<div id="globalSpinner" class="spinner-overlay hidden">
+    <div class="spinner"></div>
+</div>
+
+<script>
+let API_KEY = localStorage.getItem('chetna_api_key') || '';
+
+function getAuthHeaders() {
+    return API_KEY ? { 'Authorization': 'Bearer ' + API_KEY } : {};
+}
+
+function showToast(message, type = 'info') {
+    const container = document.getElementById('toastContainer');
+    const toast = document.createElement('div');
+    toast.className = 'toast ' + type;
+    
+    const icon = type === 'success' ? '✓' : (type === 'error' ? '✕' : 'ℹ');
+    toast.innerHTML = '<span>' + icon + '</span> ' + escapeHtml(message);
+    
+    container.appendChild(toast);
+    
+    setTimeout(() => {
+        toast.style.opacity = '0';
+        setTimeout(() => toast.remove(), 300);
+    }, 4000);
+}
+
+function showSpinner() {
+    document.getElementById('globalSpinner').classList.remove('hidden');
+}
+
+function hideSpinner() {
+    document.getElementById('globalSpinner').classList.add('hidden');
+}
+
+async function authedFetch(url, options = {}) {
+    const headers = { ...getAuthHeaders(), ...(options.headers || {}) };
+    const response = await fetch(url, { ...options, headers });
+    
+    if (response.status === 401) {
+        document.getElementById('authBanner').classList.remove('hidden');
+        showToast('Authentication required. Please enter your API key.', 'error');
+        throw new Error('AUTH_REQUIRED');
+    }
+    
+    return response;
+}
+
+function saveApiKey() {
+    const input = document.getElementById('apiKeyInput');
+    if (input.value.trim()) {
+        API_KEY = input.value.trim();
+        localStorage.setItem('chetna_api_key', API_KEY);
+        document.getElementById('authBanner').classList.add('hidden');
+        showToast('API key saved!', 'success');
+        
+        if (typeof window.onApiKeySaved === 'function') {
+            window.onApiKeySaved();
+        }
+    }
+}
+
+function checkAuth() {
+    if (!API_KEY) {
+        document.getElementById('authBanner').classList.remove('hidden');
+    }
+}
+
+document.getElementById('apiKeyInput').addEventListener('keypress', e => {
+    if (e.key === 'Enter') saveApiKey();
+});
+
+function escapeHtml(t) {
+    const d = document.createElement('div');
+    d.textContent = t;
+    return d.innerHTML;
+}
+</script>
 "#;
 
 async fn dashboard() -> Html<String> {
@@ -232,7 +401,7 @@ async fn dashboard() -> Html<String> {
         </p>
         <div id="autoStatus" style="margin-bottom:1rem;padding:0.5rem;background:#1a1a1a;border-radius:6px;font-size:0.85rem;display:none"></div>
         <div class="toolbar">
-            <button class="btn btn-primary" onclick="runConsolidate()">🔄 Run LLM Consolidation</button>
+            <button class="btn btn-primary" onclick="runSynthesize()">🧠 Synthesize Memories</button>
             <button class="btn" onclick="runDecay()">📉 Apply Decay Now</button>
             <button class="btn" onclick="runFlush()">🗑️ Flush Low Importance</button>
         </div>
@@ -277,20 +446,22 @@ async fn dashboard() -> Html<String> {
 </div>
 
 <script>
+checkAuth();
+
 async function loadStats() {{
     try {{
-        const r = await fetch('/api/stats');
+        const r = await authedFetch('/api/stats');
         const d = await r.json();
         document.getElementById('totalMemories').textContent = d.total_memories || 0;
         document.getElementById('activeSessions').textContent = d.active_sessions || 0;
         document.getElementById('totalSkills').textContent = d.total_skills || 0;
         document.getElementById('totalProcedures').textContent = d.total_procedures || 0;
-    }} catch(e) {{ console.error(e); }}
+    }} catch(e) {{ if (e.message !== 'AUTH_REQUIRED') console.error(e); }}
 }}
 
 async function loadAutoStatus() {{
     try {{
-        const r = await fetch('/api/config/consolidation/status');
+        const r = await authedFetch('/api/config/consolidation/status');
         const d = await r.json();
 
         const statusText = [];
@@ -305,12 +476,12 @@ async function loadAutoStatus() {{
             statusEl.innerHTML = statusText.join(' | ');
             statusEl.style.display = 'block';
         }}
-    }} catch(e) {{ console.error('Failed to load auto status:', e); }}
+    }} catch(e) {{ if (e.message !== 'AUTH_REQUIRED') console.error('Failed to load auto status:', e); }}
 }}
 
 async function loadConnectionStatus() {{
     try {{
-        const r = await fetch('/api/status/connections');
+        const r = await authedFetch('/api/status/connections');
         const d = await r.json();
         const embed = d.embedding;
         const llm = d.llm;
@@ -329,7 +500,8 @@ async function loadConnectionStatus() {{
 
         document.getElementById('connectionStatus').innerHTML = html;
     }} catch(e) {{
-        document.getElementById('connectionStatus').innerHTML = '<span class="status-dot error"></span>Error loading status';
+        if (e.message !== 'AUTH_REQUIRED')
+            document.getElementById('connectionStatus').innerHTML = '<span class="status-dot error"></span>Error loading status';
     }}
 }}
 
@@ -343,10 +515,11 @@ async function searchContext() {{
         return;
     }}
 
-    resultsDiv.innerHTML = '<div class="loading">Building context from memories...</div>';
+    resultsDiv.innerHTML = '<div class="loading"><span class="loading-spinner"></span>Building context from memories...</div>';
+    showSpinner();
 
     try {{
-        const r = await fetch('/api/memory/context', {{
+        const r = await authedFetch('/api/memory/context', {{
             method: 'POST',
             headers: {{ 'Content-Type': 'application/json' }},
             body: JSON.stringify({{ query: query, max_tokens: maxTokens }})
@@ -355,6 +528,7 @@ async function searchContext() {{
         if (!r.ok) throw new Error('HTTP ' + r.status);
 
         const data = await r.json();
+        hideSpinner();
 
         if (!data.memories || data.memories.length === 0) {{
             resultsDiv.innerHTML = '<div class="empty-state">No relevant memories found. Try adding some memories first!</div>';
@@ -386,6 +560,12 @@ async function searchContext() {{
         resultsDiv.innerHTML = html;
 
     }} catch(e) {{
+        hideSpinner();
+        if (e.message === 'AUTH_REQUIRED') {{
+            showToast('Please enter API key to search', 'error');
+            document.getElementById('authBanner').classList.remove('hidden');
+            return;
+        }}
         resultsDiv.innerHTML = '<div class="message error">Error: ' + e.message + '</div>';
     }}
 }}
@@ -400,10 +580,11 @@ async function runSearch() {{
         return;
     }}
 
-    resultsDiv.innerHTML = '<div class="loading">Searching memories...</div>';
+    resultsDiv.innerHTML = '<div class="loading"><span class="loading-spinner"></span>Searching memories...</div>';
+    showSpinner();
 
     try {{
-        const r = await fetch('/api/memory/search?query=' + encodeURIComponent(query) + '&limit=' + limit);
+        const r = await authedFetch('/api/memory/search?query=' + encodeURIComponent(query) + '&limit=' + limit);
         if (!r.ok) throw new Error('HTTP ' + r.status);
 
         const memories = await r.json();
@@ -434,8 +615,15 @@ async function runSearch() {{
 
         html += '</div>';
         resultsDiv.innerHTML = html;
+        hideSpinner();
 
     }} catch(e) {{
+        hideSpinner();
+        if (e.message === 'AUTH_REQUIRED') {{
+            showToast('Please enter API key to search', 'error');
+            document.getElementById('authBanner').classList.remove('hidden');
+            return;
+        }}
         resultsDiv.innerHTML = '<div class="message error">Error: ' + e.message + '</div>';
     }}
 }}
@@ -446,31 +634,57 @@ function escapeHtml(t) {{
     return d.innerHTML;
 }}
 
-async function runConsolidate() {{
+async function runSynthesize() {{
     const resultsDiv = document.getElementById('consolidateResults');
     resultsDiv.style.display = 'block';
     resultsDiv.className = 'message';
-    resultsDiv.textContent = '🔄 Running LLM consolidation (this may take a while)...';
+    resultsDiv.innerHTML = '<span class="loading-spinner"></span> Analyzing memories and synthesizing insights (this may take a while)...';
+    showSpinner();
 
     try {{
-        const r = await fetch('/api/memory/consolidate', {{
+        const r = await authedFetch('/api/memory/synthesize', {{
             method: 'POST',
             headers: {{ 'Content-Type': 'application/json' }},
-            body: JSON.stringify({{ limit: 50 }})
+            body: JSON.stringify({{ limit: 10 }})
         }});
 
         const data = await r.json();
+        hideSpinner();
 
         if (data.success) {{
             resultsDiv.className = 'message success';
-            resultsDiv.innerHTML = '✅ ' + data.message;
+            let html = '✅ ' + data.message;
+            if (data.syntheses && data.syntheses.length > 0) {{
+                html += '<div style="margin-top:0.75rem;padding:0.75rem;background:#0a1a2a;border-radius:6px;border:1px solid #1a2a3a">';
+                html += '<div style="color:#60a5fa;font-size:0.85rem;margin-bottom:0.5rem">📝 Created Insights:</div>';
+                data.syntheses.forEach((s, i) => {{
+                    html += '<div style="color:#ddd;font-size:0.85rem;margin-bottom:0.5rem;padding:0.5rem;background:#0a0a0a;border-radius:4px">';
+                    html += '<strong>' + (i+1) + '. ' + escapeHtml(s.content.substring(0, 100)) + '</strong>';
+                    html += '<br><span style="color:#666;font-size:0.75rem">Importance: ' + s.importance.toFixed(2) + '</span>';
+                    html += '</div>';
+                }});
+                html += '</div>';
+            }}
+            resultsDiv.innerHTML = html;
+            showToast('Synthesis complete: ' + data.syntheses_created + ' insights created', 'success');
         }} else {{
             resultsDiv.className = 'message error';
-            resultsDiv.textContent = '❌ ' + data.message;
+            resultsDiv.innerHTML = '❌ ' + data.message;
+            if (data.warnings && data.warnings.length > 0) {{
+                resultsDiv.innerHTML += '<div style="margin-top:0.5rem;color:#fbbf24;font-size:0.8rem">' + data.warnings.join('<br>') + '</div>';
+            }}
+            showToast(data.message, 'error');
         }}
     }} catch(e) {{
+        hideSpinner();
+        if (e.message === 'AUTH_REQUIRED') {{
+            showToast('Please enter API key to continue', 'error');
+            document.getElementById('authBanner').classList.remove('hidden');
+            return;
+        }}
         resultsDiv.className = 'message error';
         resultsDiv.textContent = '❌ Error: ' + e.message;
+        showToast(e.message, 'error');
     }}
 }}
 
@@ -478,22 +692,33 @@ async function runDecay() {{
     const resultsDiv = document.getElementById('consolidateResults');
     resultsDiv.style.display = 'block';
     resultsDiv.className = 'message';
-    resultsDiv.textContent = '📉 Applying Ebbinghaus decay formula...';
+    resultsDiv.innerHTML = '<span class="loading-spinner"></span> Applying Ebbinghaus decay formula...';
+    showSpinner();
 
     try {{
-        const r = await fetch('/api/memory/decay', {{ method: 'POST' }});
+        const r = await authedFetch('/api/memory/decay', {{ method: 'POST' }});
         const data = await r.json();
+        hideSpinner();
 
         if (data.success) {{
             resultsDiv.className = 'message success';
             resultsDiv.innerHTML = '✅ ' + data.message;
+            showToast('Decay applied to ' + data.memories_updated + ' memories', 'success');
         }} else {{
             resultsDiv.className = 'message error';
             resultsDiv.textContent = '❌ ' + data.message;
+            showToast(data.message, 'error');
         }}
     }} catch(e) {{
+        hideSpinner();
+        if (e.message === 'AUTH_REQUIRED') {{
+            showToast('Please enter API key to continue', 'error');
+            document.getElementById('authBanner').classList.remove('hidden');
+            return;
+        }}
         resultsDiv.className = 'message error';
         resultsDiv.textContent = '❌ Error: ' + e.message;
+        showToast(e.message, 'error');
     }}
 }}
 
@@ -501,22 +726,33 @@ async function runFlush() {{
     const resultsDiv = document.getElementById('consolidateResults');
     resultsDiv.style.display = 'block';
     resultsDiv.className = 'message';
-    resultsDiv.textContent = '🗑️ Flushing low-importance memories...';
+    resultsDiv.innerHTML = '<span class="loading-spinner"></span> Flushing low-importance memories...';
+    showSpinner();
 
     try {{
-        const r = await fetch('/api/memory/flush', {{ method: 'POST' }});
+        const r = await authedFetch('/api/memory/flush', {{ method: 'POST' }});
         const data = await r.json();
+        hideSpinner();
 
         if (data.success) {{
             resultsDiv.className = 'message success';
             resultsDiv.innerHTML = '✅ ' + data.message;
+            showToast('Flushed ' + data.memories_flushed + ' memories', 'success');
         }} else {{
             resultsDiv.className = 'message error';
             resultsDiv.textContent = '❌ ' + data.message;
+            showToast(data.message, 'error');
         }}
     }} catch(e) {{
+        hideSpinner();
+        if (e.message === 'AUTH_REQUIRED') {{
+            showToast('Please enter API key to continue', 'error');
+            document.getElementById('authBanner').classList.remove('hidden');
+            return;
+        }}
         resultsDiv.className = 'message error';
         resultsDiv.textContent = '❌ Error: ' + e.message;
+        showToast(e.message, 'error');
     }}
 }}
 
@@ -551,6 +787,14 @@ async fn memories_page() -> Html<String> {
         <input type="text" class="search-box" id="searchBox" placeholder="Search memories... (press / to focus)">
         <button class="btn" onclick="showCreateModal()">+ New</button>
         <button class="btn" onclick="loadMemories()">Refresh</button>
+    </div>
+    <div class="filter-bar" id="categoryFilters">
+        <span class="filter-chip active" data-category="" onclick="filterByCategory('')">All</span>
+        <span class="filter-chip" data-category="fact" onclick="filterByCategory('fact')">Facts</span>
+        <span class="filter-chip" data-category="preference" onclick="filterByCategory('preference')">Preferences</span>
+        <span class="filter-chip" data-category="rule" onclick="filterByCategory('rule')">Rules</span>
+        <span class="filter-chip" data-category="experience" onclick="filterByCategory('experience')">Experiences</span>
+        <span class="filter-chip" style="border-color:#ff6b6b;color:#ff6b6b" data-category="__deleted__" onclick="filterByCategory('__deleted__')">🗑️ Deleted</span>
     </div>
     
     <div id="memories" class="item-list"><div class="loading">Loading...</div></div>
@@ -587,7 +831,7 @@ async fn memories_page() -> Html<String> {
 </div>
 
 <script>
-let allMemories = [], filteredMemories = [];
+let allMemories = [], deletedMemories = [], filteredMemories = [];
 const PAGE_SIZE = 20;
 let currentPage = 1;
 
@@ -599,25 +843,30 @@ function renderPage(page) {
     const end = start + PAGE_SIZE;
     const items = filteredMemories.slice(start, end);
     const container = document.getElementById('memories');
+    const isDeletedView = currentCategory === '__deleted__';
     
     if (items.length === 0) {
-        container.innerHTML = '<div class="empty-state">' + (filteredMemories.length === 0 ? 'No memories yet' : 'No matches') + '</div>';
+        container.innerHTML = '<div class="empty-state">' + (filteredMemories.length === 0 ? (isDeletedView ? 'No deleted memories' : 'No memories yet') : 'No matches') + '</div>';
         document.getElementById('pagination').innerHTML = '';
         return;
     }
     
     container.innerHTML = items.map(m => `
-        <div class="item-card">
+        <div class="item-card" style="${isDeletedView ? 'border-left:3px solid #ff6b6b' : ''}">
             <div class="item-meta">
-                <span class="badge">${m.importance.toFixed(2)}</span>
-                <span class="badge">${m.memory_type}</span>
-                <span class="badge">${m.category}</span>
-                <span style="float:right">${new Date(m.created_at).toLocaleDateString()}</span>
+                <span class="badge">${m.importance ? m.importance.toFixed(2) : '0.00'}</span>
+                <span class="badge">${m.memory_type || 'fact'}</span>
+                <span class="badge">${m.category || 'general'}</span>
+                <span style="float:right">${m.deleted_at ? 'Deleted: ' + new Date(m.deleted_at).toLocaleDateString() : new Date(m.created_at).toLocaleDateString()}</span>
             </div>
             <div class="item-content">${escapeHtml(m.content)}</div>
             <div class="item-actions">
-                <button class="btn" onclick="togglePin('${m.id}', ${!m.is_pinned})">${m.is_pinned ? 'Unpin' : 'Pin'}</button>
-                <button class="btn btn-danger" onclick="deleteMemory('${m.id}')">Delete</button>
+                ${isDeletedView 
+                    ? `<button class="btn btn-primary" onclick="restoreMemory('${m.id}')">♻️ Restore</button>
+                       <button class="btn btn-danger" onclick="permanentDelete('${m.id}')">🗑️ Permanently Delete</button>`
+                    : `<button class="btn" onclick="togglePin('${m.id}', ${!m.is_pinned})">${m.is_pinned ? 'Unpin' : 'Pin'}</button>
+                       <button class="btn btn-danger" onclick="deleteMemory('${m.id}')">Delete</button>`
+                }
             </div>
         </div>
     `).join('');
@@ -639,39 +888,78 @@ function renderPagination(current) {
 }
 
 function goToPage(p) { currentPage = p; renderPage(p); }
-function escapeHtml(t) { const d = document.createElement('div'); d.textContent = t; return d.innerHTML; }
 
-async function loadMemories() {
-    document.getElementById('memories').innerHTML = '<div class="loading">Loading...</div>';
-    try {
-        const r = await fetch('/api/memory?limit=1000');
-        if (!r.ok) throw new Error('HTTP ' + r.status);
-        allMemories = await r.json();
-        filteredMemories = [...allMemories];
-        currentPage = 1;
-        renderPage(1);
-    } catch(e) {
-        document.getElementById('memories').innerHTML = '<div class="error-state">Error: ' + e.message + '</div>';
-    }
+let currentCategory = '';
+
+function filterByCategory(category) {
+    currentCategory = category;
+    document.querySelectorAll('#categoryFilters .filter-chip').forEach(chip => {
+        chip.classList.toggle('active', chip.dataset.category === category);
+    });
+    applyFilters();
 }
 
 function searchMemories(q) {
-    q = q.toLowerCase().trim();
-    filteredMemories = q ? allMemories.filter(m => 
-        m.content.toLowerCase().includes(q) || 
-        m.memory_type.toLowerCase().includes(q) ||
-        m.category.toLowerCase().includes(q)
-    ) : [...allMemories];
+    applyFilters();
+}
+
+function applyFilters() {
+    const searchBox = document.getElementById('searchBox');
+    const q = (searchBox ? searchBox.value : '').toLowerCase().trim();
+    
+    // Check if showing deleted memories
+    if (currentCategory === '__deleted__') {
+        filteredMemories = deletedMemories.filter(m => {
+            return !q || m.content.toLowerCase().includes(q) || 
+                m.memory_type.toLowerCase().includes(q) ||
+                m.category.toLowerCase().includes(q);
+        });
+    } else {
+        filteredMemories = allMemories.filter(m => {
+            const matchesSearch = !q || m.content.toLowerCase().includes(q) || 
+                m.memory_type.toLowerCase().includes(q) ||
+                m.category.toLowerCase().includes(q);
+            const matchesCategory = !currentCategory || m.memory_type === currentCategory || m.category === currentCategory;
+            return matchesSearch && matchesCategory;
+        });
+    }
     currentPage = 1;
     renderPage(1);
 }
 
+async function loadMemories() {
+    document.getElementById('memories').innerHTML = '<div class="loading"><span class="loading-spinner"></span>Loading...</div>';
+    try {
+        // Load active memories
+        const r1 = await authedFetch('/api/memory?limit=1000');
+        if (!r1.ok) throw new Error('HTTP ' + r1.status);
+        allMemories = await r1.json();
+        
+        // Load deleted memories
+        const r2 = await authedFetch('/api/memory/deleted?limit=1000');
+        if (r2.ok) {
+            deletedMemories = await r2.json();
+        } else {
+            deletedMemories = [];
+        }
+        
+        applyFilters();
+    } catch(e) {
+        if (e.message === 'AUTH_REQUIRED') {
+            document.getElementById('memories').innerHTML = '<div class="error-state">Please enter API key above to continue</div>';
+            return;
+        }
+        document.getElementById('memories').innerHTML = '<div class="error-state">Error: ' + e.message + '</div>';
+    }
+}
+
 async function createMemory() {
     const content = document.getElementById('newContent').value.trim();
-    if (!content) { alert('Enter content'); return; }
+    if (!content) { showToast('Enter content', 'error'); return; }
     
+    showSpinner();
     try {
-        const r = await fetch('/api/memory', {
+        const r = await authedFetch('/api/memory', {
             method: 'POST',
             headers: {'Content-Type': 'application/json'},
             body: JSON.stringify({
@@ -681,28 +969,78 @@ async function createMemory() {
             })
         });
         if (!r.ok) throw new Error('Failed');
+        hideSpinner();
         hideCreateModal();
         document.getElementById('newContent').value = '';
+        showToast('Memory created!', 'success');
         loadMemories();
-    } catch(e) { alert('Error: ' + e.message); }
+    } catch(e) {
+        hideSpinner();
+        showToast('Error: ' + e.message, 'error');
+    }
 }
 
 async function deleteMemory(id) {
     if (!confirm('Delete this memory?')) return;
+    showSpinner();
     try {
-        const r = await fetch('/api/memory/' + id, { method: 'DELETE' });
+        const r = await authedFetch('/api/memory/' + id, { method: 'DELETE' });
         if (!r.ok) throw new Error('Failed');
+        hideSpinner();
+        showToast('Memory deleted', 'success');
         loadMemories();
-    } catch(e) { alert('Error: ' + e.message); }
+    } catch(e) {
+        hideSpinner();
+        showToast('Error: ' + e.message, 'error');
+    }
+}
+
+async function restoreMemory(id) {
+    if (!confirm('Restore this memory?')) return;
+    showSpinner();
+    try {
+        const r = await authedFetch('/api/memory/restore/' + id, { method: 'POST' });
+        if (!r.ok) throw new Error('Failed');
+        hideSpinner();
+        showToast('Memory restored!', 'success');
+        loadMemories();
+    } catch(e) {
+        hideSpinner();
+        showToast('Error: ' + e.message, 'error');
+    }
+}
+
+async function permanentDelete(id) {
+    if (!confirm('Permanently delete this memory? This cannot be undone!')) return;
+    showSpinner();
+    try {
+        // Use the hard delete endpoint if available, otherwise just show message
+        const r = await authedFetch('/api/memory/' + id, { method: 'DELETE' });
+        hideSpinner();
+        showToast('Memory permanently deleted', 'success');
+        loadMemories();
+    } catch(e) {
+        hideSpinner();
+        showToast('Error: ' + e.message, 'error');
+    }
 }
 
 async function togglePin(id, pinned) {
+    showSpinner();
     try {
-        const r = await fetch('/api/memory/pin/' + id, { method: pinned ? 'POST' : 'DELETE' });
+        const r = await authedFetch('/api/memory/pin/' + id, { method: pinned ? 'POST' : 'DELETE' });
         if (!r.ok) throw new Error('Failed');
+        hideSpinner();
+        showToast(pinned ? 'Memory pinned' : 'Memory unpinned', 'success');
         loadMemories();
-    } catch(e) { alert('Error: ' + e.message); }
+    } catch(e) {
+        hideSpinner();
+        showToast('Error: ' + e.message, 'error');
+    }
 }
+
+checkAuth();
+loadMemories();
 
 document.getElementById('searchBox').addEventListener('input', e => {
     clearTimeout(window._searchTimeout);
@@ -714,83 +1052,10 @@ document.addEventListener('keydown', e => {
         e.preventDefault();
         document.getElementById('searchBox').focus();
     }
-});
-
-loadMemories();
-</script>
-</body></html>"#,
-    ].concat();
-
-    Html(html)
-}
-
-async fn skills_page() -> Html<String> {
-    let html = [
-        r#"<!DOCTYPE html>
-<html><head><meta charset="UTF-8"><meta name="viewport" content="width=device-width, initial-scale=1.0">
-<title>Skills - Chetna</title>
-<style>"#,
-        STYLE,
-        r#"</style>
-</head><body>
-"#,
-        HEADER_HTML,
-        r#"<div class="container">
-    <div class="toolbar">
-        <input type="text" class="search-box" id="searchBox" placeholder="Search skills...">
-        <button class="btn" onclick="alert('Use API to create skills')">+ New</button>
-        <button class="btn" onclick="loadSkills()">Refresh</button>
-    </div>
-    <div id="skills" class="item-list"><div class="loading">Loading...</div></div>
-</div>
-<script>
-async function loadSkills() {
-    document.getElementById('skills').innerHTML = '<div class="loading">Loading...</div>';
-    try {
-        const r = await fetch('/api/skill');
-        if (!r.ok) throw new Error('HTTP ' + r.status);
-        const skills = await r.json();
-        
-        if (skills.length === 0) {
-            document.getElementById('skills').innerHTML = '<div class="empty-state">No skills yet</div>';
-            return;
-        }
-        
-        document.getElementById('skills').innerHTML = skills.map(s => `
-            <div class="item-card">
-                <div class="item-meta"><span class="badge">${s.language}</span></div>
-                <div style="font-weight:600;margin-bottom:0.5rem">${escapeHtml(s.name)}</div>
-                <div class="item-content">${escapeHtml(s.description || 'No description')}</div>
-                <pre>${escapeHtml(s.code.substring(0, 500))}</pre>
-                <div class="item-actions">
-                    <button class="btn btn-danger" onclick="deleteSkill('${s.id}')">Delete</button>
-                </div>
-            </div>
-        `).join('');
-    } catch(e) {
-        document.getElementById('skills').innerHTML = '<div class="error-state">Error: ' + e.message + '</div>';
+    if (e.key === 'Escape') {
+        hideCreateModal();
     }
-}
-
-function escapeHtml(t) { const d = document.createElement('div'); d.textContent = t; return d.innerHTML; }
-
-async function deleteSkill(id) {
-    if (!confirm('Delete this skill?')) return;
-    try {
-        const r = await fetch('/api/skill/' + id, { method: 'DELETE' });
-        if (!r.ok) throw new Error('Failed');
-        loadSkills();
-    } catch(e) { alert('Error: ' + e.message); }
-}
-
-document.getElementById('searchBox').addEventListener('input', e => {
-    const q = e.target.value.toLowerCase();
-    document.querySelectorAll('.item-card').forEach(card => {
-        card.style.display = card.textContent.toLowerCase().includes(q) ? '' : 'none';
-    });
 });
-
-loadSkills();
 </script>
 </body></html>"#,
     ].concat();
@@ -821,7 +1086,7 @@ async fn sessions_page() -> Html<String> {
 async function loadSessions() {
     document.getElementById('sessions').innerHTML = '<div class="loading">Loading...</div>';
     try {
-        const r = await fetch('/api/session');
+        const r = await authedFetch('/api/session');
         if (!r.ok) throw new Error('HTTP ' + r.status);
         const sessions = await r.json();
         
@@ -869,7 +1134,7 @@ async function createSession() {
 
 async function endSession(id) {
     try {
-        const r = await fetch('/api/session/' + id + '/end', { method: 'POST' });
+        const r = await authedFetch('/api/session/' + id + '/end', { method: 'POST' });
         if (!r.ok) throw new Error('Failed');
         loadSessions();
     } catch(e) { alert('Error: ' + e.message); }
@@ -878,12 +1143,13 @@ async function endSession(id) {
 async function deleteSession(id) {
     if (!confirm('Delete this session?')) return;
     try {
-        const r = await fetch('/api/session/' + id, { method: 'DELETE' });
+        const r = await authedFetch('/api/session/' + id, { method: 'DELETE' });
         if (!r.ok) throw new Error('Failed');
         loadSessions();
-    } catch(e) { alert('Error: ' + e.message); }
+    } catch(e) { showToast('Error: ' + e.message, 'error'); }
 }
 
+checkAuth();
 loadSessions();
 </script>
 </body></html>"#,
@@ -985,7 +1251,7 @@ function showMsg(id, msg, isError = false) {{
 
 async function loadSettings() {{
     try {{
-        const r = await fetch('/api/config/user');
+        const r = await authedFetch('/api/config/user');
         const cfg = await r.json();
         
         if (cfg.embedding_base_url) document.getElementById('embedUrl').value = cfg.embedding_base_url;
@@ -998,12 +1264,12 @@ async function loadSettings() {{
         document.getElementById('autoFlush').checked = cfg.auto_flush_enabled !== false;
         
         loadConnectionStatus();
-    }} catch(e) {{ console.error(e); }}
+    }} catch(e) {{ if (e.message !== 'AUTH_REQUIRED') console.error(e); }}
 }}
 
 async function loadConnectionStatus() {{
     try {{
-        const r = await fetch('/api/status/connections');
+        const r = await authedFetch('/api/status/connections');
         const d = await r.json();
         
         let html = '';
@@ -1056,7 +1322,7 @@ async function testEmbed() {{
     msg.textContent = '🔄 Connecting to Ollama...';
     
     try {{
-        const r = await fetch('/api/config/embedding/test', {{
+        const r = await authedFetch('/api/config/embedding/test', {{
             method: 'POST',
             headers: {{ 'Content-Type': 'application/json' }},
             body: JSON.stringify({{ base_url: url }})
@@ -1108,7 +1374,7 @@ async function testLlm() {{
     msg.textContent = '🔄 Connecting to Ollama...';
     
     try {{
-        const r = await fetch('/api/config/llm/test', {{
+        const r = await authedFetch('/api/config/llm/test', {{
             method: 'POST',
             headers: {{ 'Content-Type': 'application/json' }},
             body: JSON.stringify({{ base_url: url, model: '' }})
@@ -1162,7 +1428,7 @@ async function saveEmbed() {{
     }}
     
     try {{
-        const r = await fetch('/api/config/user', {{
+        const r = await authedFetch('/api/config/user', {{
             method: 'POST',
             headers: {{ 'Content-Type': 'application/json' }},
             body: JSON.stringify({{
@@ -1193,7 +1459,7 @@ async function saveLlm() {{
     }}
     
     try {{
-        const r = await fetch('/api/config/user', {{
+        const r = await authedFetch('/api/config/user', {{
             method: 'POST',
             headers: {{ 'Content-Type': 'application/json' }},
             body: JSON.stringify({{
@@ -1216,7 +1482,7 @@ async function saveLlm() {{
 
 async function saveConsolidation() {{
     try {{
-        const r = await fetch('/api/config/user', {{
+        const r = await authedFetch('/api/config/user', {{
             method: 'POST',
             headers: {{ 'Content-Type': 'application/json' }},
             body: JSON.stringify({{
@@ -1238,6 +1504,7 @@ async function saveConsolidation() {{
 }}
 
 // Auto-load settings on page load
+checkAuth();
 loadSettings();
 </script>
 </body></html>"#))

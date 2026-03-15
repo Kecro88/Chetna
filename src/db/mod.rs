@@ -1,7 +1,6 @@
 //! Database module - SQLite schema and migrations
 
 pub mod brain;
-mod search;
 pub mod embedding;
 pub mod relationships;
 
@@ -51,6 +50,11 @@ pub fn init_db(conn: &Connection) -> SqliteResult<()> {
             consolidated INTEGER NOT NULL DEFAULT 0,
             last_consolidated TEXT,
             
+            -- Synthesis (NEW: Fragment consolidation)
+            is_synthesis BOOLEAN NOT NULL DEFAULT 0,
+            synthesis_id TEXT,
+            synthesis_reasoning TEXT,
+            
             -- Metadata
             source TEXT NOT NULL DEFAULT 'agent',
             source_tool TEXT,
@@ -64,8 +68,25 @@ pub fn init_db(conn: &Connection) -> SqliteResult<()> {
         CREATE INDEX IF NOT EXISTS idx_memories_importance ON memories(importance DESC);
         CREATE INDEX IF NOT EXISTS idx_memories_created ON memories(created_at DESC);
         CREATE INDEX IF NOT EXISTS idx_memories_content ON memories(content);
+        CREATE INDEX IF NOT EXISTS idx_memories_is_synthesis ON memories(is_synthesis);
+        CREATE INDEX IF NOT EXISTS idx_memories_synthesis_id ON memories(synthesis_id);
         "#,
     )?;
+
+    // Migration: Add synthesis columns if they don't exist (for existing databases)
+    // SQLite doesn't support IF NOT EXISTS for ALTER TABLE, so we use try-catch approach
+    let _ = conn.execute(
+        "ALTER TABLE memories ADD COLUMN is_synthesis BOOLEAN NOT NULL DEFAULT 0",
+        [],
+    );
+    let _ = conn.execute(
+        "ALTER TABLE memories ADD COLUMN synthesis_id TEXT",
+        [],
+    );
+    let _ = conn.execute(
+        "ALTER TABLE memories ADD COLUMN synthesis_reasoning TEXT",
+        [],
+    );
 
     // Create FTS5 virtual table for keyword search (standalone, not content-associated)
     conn.execute_batch(

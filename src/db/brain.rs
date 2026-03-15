@@ -29,11 +29,16 @@ fn row_to_memory(row: &Row) -> rusqlite::Result<Memory> {
         let float_count = blob.len() / 4;
         let mut vec = vec![0.0; float_count];
         for i in 0..float_count {
-            let bytes: [u8; 4] = blob[i * 4..(i + 1) * 4].try_into().unwrap_or([0, 0, 0, 0]);
-            vec[i] = f32::from_le_bytes(bytes);
+            vec[i] = f32::from_le_bytes([
+                blob[i * 4],
+                blob[i * 4 + 1],
+                blob[i * 4 + 2],
+                blob[i * 4 + 3],
+            ]);
         }
         vec
     });
+
     let tags_str: String = row.get(10)?;
     let tags: Vec<String> = serde_json::from_str(&tags_str).unwrap_or_default();
 
@@ -56,6 +61,9 @@ fn row_to_memory(row: &Row) -> rusqlite::Result<Memory> {
         updated_at: row.get(15)?,
         consolidated: row.get::<_, i64>(16)? != 0,
         last_consolidated: row.get(17)?,
+        is_synthesis: row.get::<_, i64>(26)? != 0,
+        synthesis_id: row.get(27)?,
+        synthesis_reasoning: row.get(28)?,
         source: row.get(18)?,
         source_tool: row.get(19)?,
         scope: row.get(20)?,
@@ -156,6 +164,9 @@ pub struct Memory {
     pub updated_at: String,
     pub consolidated: bool,
     pub last_consolidated: Option<String>,
+    pub is_synthesis: bool,
+    pub synthesis_id: Option<String>,
+    pub synthesis_reasoning: Option<String>,
     pub source: String,
     pub source_tool: Option<String>,
     pub scope: String,
@@ -216,6 +227,48 @@ pub struct Brain {
     embedder: Option<Embedder>,
     config: std::sync::Mutex<Option<crate::config::Config>>,
 }
+
+// ==================== SYNTHESIS DATA STRUCTURES ====================
+
+#[derive(Debug, Clone, Serialize, Deserialize)]
+pub struct SynthesisResult {
+    pub fragments_analyzed: usize,
+    pub syntheses_created: usize,
+    pub syntheses: Vec<CreatedSynthesis>,
+    pub warnings: Vec<String>,
+}
+
+#[derive(Debug, Clone, Serialize, Deserialize)]
+pub struct CreatedSynthesis {
+    pub id: String,
+    pub content: String,
+    pub importance: f64,
+    pub memory_type: String,
+}
+
+#[derive(Debug, Deserialize)]
+struct LlmSynthesisResponse {
+    syntheses: Option<Vec<LlmSynthesis>>,
+    no_synthesis: Option<bool>,
+    reason: Option<String>,
+}
+
+#[derive(Debug, Deserialize)]
+#[allow(dead_code)]
+struct LlmSynthesis {
+    insight: String,
+    confidence: f64,
+    supporting_fragments: Option<Vec<usize>>,
+    reasoning: Option<String>,
+    importance: Option<f64>,
+    memory_type: Option<String>,
+}
+
+const BLOCKED_KEYWORDS: &[&str] = &[
+    "medical", "diagnosis", "deficiency", "disease", "allergy", "condition",
+    "syndrome", "disorder", "treatment", "prescription", "medication", "drug",
+    "mental illness", "psychiatric", "health problem", "sick", "illness"
+];
 
 impl Brain {
     /// Create a new brain with optional embedder
@@ -290,7 +343,7 @@ impl Brain {
         let result = tokio::task::spawn_blocking(move || {
             let conn = conn.blocking_lock();
             let mut stmt = conn.prepare(
-                "SELECT id, session_id, category, key, content, importance, emotional_tone, arousal, embedding, embedding_model, tags, memory_type, access_count, last_accessed, created_at, updated_at, consolidated, last_consolidated, source, source_tool, scope, deleted_at, is_pinned, memory_category, last_ranked, rank_source FROM memories WHERE deleted_at IS NULL ORDER BY created_at DESC LIMIT ?1"
+                "SELECT id, session_id, category, key, content, importance, emotional_tone, arousal, embedding, embedding_model, tags, memory_type, access_count, last_accessed, created_at, updated_at, consolidated, last_consolidated, source, source_tool, scope, deleted_at, is_pinned, memory_category, last_ranked, rank_source, is_synthesis, synthesis_id, synthesis_reasoning FROM memories WHERE deleted_at IS NULL ORDER BY created_at DESC LIMIT ?1"
             )?;
             let rows = stmt.query_map(params![limit], row_to_memory)?;
             rows.collect::<Result<Vec<_>, rusqlite::Error>>()
@@ -331,7 +384,7 @@ impl Brain {
         Ok(tokio::task::spawn_blocking(move || {
             let conn = conn.blocking_lock();
             let mut stmt = conn.prepare(
-                "SELECT id, session_id, category, key, content, importance, emotional_tone, arousal, embedding, embedding_model, tags, memory_type, access_count, last_accessed, created_at, updated_at, consolidated, last_consolidated, source, source_tool, scope, deleted_at, is_pinned, memory_category, last_ranked, rank_source FROM memories WHERE deleted_at IS NOT NULL ORDER BY deleted_at DESC LIMIT ?1"
+                "SELECT id, session_id, category, key, content, importance, emotional_tone, arousal, embedding, embedding_model, tags, memory_type, access_count, last_accessed, created_at, updated_at, consolidated, last_consolidated, source, source_tool, scope, deleted_at, is_pinned, memory_category, last_ranked, rank_source, is_synthesis, synthesis_id, synthesis_reasoning FROM memories WHERE deleted_at IS NOT NULL ORDER BY deleted_at DESC LIMIT ?1"
             )?;
             let rows = stmt.query_map(params![limit], row_to_memory)?;
             rows.collect::<Result<Vec<_>, _>>()
@@ -369,7 +422,7 @@ impl Brain {
         Ok(tokio::task::spawn_blocking(move || {
             let conn = conn.blocking_lock();
             let mut stmt = conn.prepare(
-                "SELECT id, session_id, category, key, content, importance, emotional_tone, arousal, embedding, embedding_model, tags, memory_type, access_count, last_accessed, created_at, updated_at, consolidated, last_consolidated, source, source_tool, scope, deleted_at, is_pinned, memory_category, last_ranked, rank_source FROM memories WHERE deleted_at IS NULL AND content LIKE ?1 ORDER BY importance DESC LIMIT ?2"
+                "SELECT id, session_id, category, key, content, importance, emotional_tone, arousal, embedding, embedding_model, tags, memory_type, access_count, last_accessed, created_at, updated_at, consolidated, last_consolidated, source, source_tool, scope, deleted_at, is_pinned, memory_category, last_ranked, rank_source, is_synthesis, synthesis_id, synthesis_reasoning FROM memories WHERE deleted_at IS NULL AND content LIKE ?1 ORDER BY importance DESC LIMIT ?2"
             )?;
             let pattern = format!("%{}%", query_str);
             let rows = stmt.query_map(params![pattern, limit], row_to_memory)?;
@@ -521,7 +574,7 @@ impl Brain {
         Ok(tokio::task::spawn_blocking(move || {
             let conn = conn.blocking_lock();
             let mut stmt = conn.prepare(
-                "SELECT id, session_id, category, key, content, importance, emotional_tone, arousal, embedding, embedding_model, tags, memory_type, access_count, last_accessed, created_at, updated_at, consolidated, last_consolidated, source, source_tool, scope, deleted_at, is_pinned, memory_category, last_ranked, rank_source FROM memories WHERE deleted_at IS NULL AND embedding IS NOT NULL ORDER BY created_at DESC LIMIT ?1 OFFSET ?2"
+                "SELECT id, session_id, category, key, content, importance, emotional_tone, arousal, embedding, embedding_model, tags, memory_type, access_count, last_accessed, created_at, updated_at, consolidated, last_consolidated, source, source_tool, scope, deleted_at, is_pinned, memory_category, last_ranked, rank_source, is_synthesis, synthesis_id, synthesis_reasoning FROM memories WHERE deleted_at IS NULL AND embedding IS NOT NULL ORDER BY created_at DESC LIMIT ?1 OFFSET ?2"
             )?;
             let rows = stmt.query_map(params![limit, offset], row_to_memory)?;
             rows.collect::<Result<Vec<_>, _>>()
@@ -548,7 +601,7 @@ impl Brain {
         Ok(tokio::task::spawn_blocking(move || {
             let conn = conn.blocking_lock();
             let mut stmt = conn.prepare(
-                "SELECT id, session_id, category, key, content, importance, emotional_tone, arousal, embedding, embedding_model, tags, memory_type, access_count, last_accessed, created_at, updated_at, consolidated, last_consolidated, source, source_tool, scope, deleted_at, is_pinned, memory_category, last_ranked, rank_source FROM memories WHERE deleted_at IS NULL AND category = ?1 ORDER BY importance DESC, created_at DESC LIMIT ?2"
+                "SELECT id, session_id, category, key, content, importance, emotional_tone, arousal, embedding, embedding_model, tags, memory_type, access_count, last_accessed, created_at, updated_at, consolidated, last_consolidated, source, source_tool, scope, deleted_at, is_pinned, memory_category, last_ranked, rank_source, is_synthesis, synthesis_id, synthesis_reasoning FROM memories WHERE deleted_at IS NULL AND category = ?1 ORDER BY importance DESC, created_at DESC LIMIT ?2"
             )?;
             let rows = stmt.query_map(params![category, limit], row_to_memory)?;
             rows.collect::<Result<Vec<_>, _>>()
@@ -650,7 +703,7 @@ impl Brain {
         let result = tokio::task::spawn_blocking(move || {
             let conn = conn.blocking_lock();
             conn.query_row(
-                "SELECT id, session_id, category, key, content, importance, emotional_tone, arousal, embedding, embedding_model, tags, memory_type, access_count, last_accessed, created_at, updated_at, consolidated, last_consolidated, source, source_tool, scope, deleted_at, is_pinned, memory_category, last_ranked, rank_source FROM memories WHERE id = ?1 AND deleted_at IS NULL",
+                "SELECT id, session_id, category, key, content, importance, emotional_tone, arousal, embedding, embedding_model, tags, memory_type, access_count, last_accessed, created_at, updated_at, consolidated, last_consolidated, source, source_tool, scope, deleted_at, is_pinned, memory_category, last_ranked, rank_source, is_synthesis, synthesis_id, synthesis_reasoning FROM memories WHERE id = ?1 AND deleted_at IS NULL",
                 params![id],
                 row_to_memory,
             )
@@ -664,7 +717,7 @@ impl Brain {
         let result = tokio::task::spawn_blocking(move || {
             let conn = conn.blocking_lock();
             let mut stmt = conn.prepare(
-                "SELECT id, session_id, category, key, content, importance, emotional_tone, arousal, embedding, embedding_model, tags, memory_type, access_count, last_accessed, created_at, updated_at, consolidated, last_consolidated, source, source_tool, scope, deleted_at, is_pinned, memory_category, last_ranked, rank_source FROM memories WHERE id = ?1 AND deleted_at IS NULL"
+                "SELECT id, session_id, category, key, content, importance, emotional_tone, arousal, embedding, embedding_model, tags, memory_type, access_count, last_accessed, created_at, updated_at, consolidated, last_consolidated, source, source_tool, scope, deleted_at, is_pinned, memory_category, last_ranked, rank_source, is_synthesis, synthesis_id, synthesis_reasoning FROM memories WHERE id = ?1 AND deleted_at IS NULL"
             )?;
             let result = stmt.query_row(params![id], row_to_memory);
             match result {
@@ -816,7 +869,7 @@ impl Brain {
                     let conn = conn.blocking_lock();
                     let pattern = format!("%{}%", query_str.to_lowercase());
                     let mut stmt = conn.prepare(
-                        "SELECT id, session_id, category, key, content, importance, emotional_tone, arousal, embedding, embedding_model, tags, memory_type, access_count, last_accessed, created_at, updated_at, consolidated, last_consolidated, source, source_tool, scope, deleted_at, is_pinned, memory_category, last_ranked, rank_source FROM memories WHERE deleted_at IS NULL AND LOWER(content) LIKE ?1 ORDER BY importance DESC LIMIT 50"
+                        "SELECT id, session_id, category, key, content, importance, emotional_tone, arousal, embedding, embedding_model, tags, memory_type, access_count, last_accessed, created_at, updated_at, consolidated, last_consolidated, source, source_tool, scope, deleted_at, is_pinned, memory_category, last_ranked, rank_source, is_synthesis, synthesis_id, synthesis_reasoning FROM memories WHERE deleted_at IS NULL AND LOWER(content) LIKE ?1 ORDER BY importance DESC LIMIT 50"
                     )?;
                     let rows = stmt.query_map(params![pattern], |row| {
                         Ok(Memory {
@@ -846,6 +899,9 @@ impl Brain {
                             memory_category: row.get::<_, String>(23).unwrap_or_else(|_| "general".to_string()),
                             last_ranked: row.get(24).ok(),
                             rank_source: row.get(25).ok(),
+                            is_synthesis: row.get::<_, i64>(26).unwrap_or(0) != 0,
+                            synthesis_id: row.get(27).ok(),
+                            synthesis_reasoning: row.get(28).ok(),
                         })
                     })?;
                     rows.collect::<Result<Vec<_>, _>>()
@@ -1394,6 +1450,250 @@ impl Brain {
         tracing::info!("✅ LLM consolidation complete: processed={}, updated={}", processed, updated);
 
         Ok((processed, updated))
+    }
+
+    pub async fn synthesize_memories(&self, topic: Option<&str>, limit: usize) -> Result<SynthesisResult> {
+        let config = match self.config.lock() {
+            Ok(c) => c.clone(),
+            Err(_) => return Ok(SynthesisResult {
+                fragments_analyzed: 0,
+                syntheses_created: 0,
+                syntheses: vec![],
+                warnings: vec!["Config lock failed".to_string()],
+            }),
+        };
+
+        let config = match config {
+            Some(c) => c,
+            None => return Ok(SynthesisResult {
+                fragments_analyzed: 0,
+                syntheses_created: 0,
+                syntheses: vec![],
+                warnings: vec!["LLM not configured".to_string()],
+            }),
+        };
+
+        if !config.has_llm() {
+            return Ok(SynthesisResult {
+                fragments_analyzed: 0,
+                syntheses_created: 0,
+                syntheses: vec![],
+                warnings: vec!["LLM not configured, skipping synthesis".to_string()],
+            });
+        }
+
+        tracing::info!("🔄 Starting memory synthesis (topic: {:?}, limit: {})", topic, limit);
+
+        let all_memories = self.list_memories(limit as i64).await?;
+        
+        let fragments: Vec<Memory> = all_memories
+            .into_iter()
+            .filter(|m| !m.is_pinned && !m.is_synthesis && m.deleted_at.is_none() && m.importance > 0.3)
+            .take(limit)
+            .collect();
+
+        if fragments.len() < 3 {
+            return Ok(SynthesisResult {
+                fragments_analyzed: fragments.len(),
+                syntheses_created: 0,
+                syntheses: vec![],
+                warnings: vec!["Not enough fragments (minimum 3 required)".to_string()],
+            });
+        }
+
+        tracing::info!("   Found {} fragments to analyze", fragments.len());
+
+        let fragments_text: String = fragments
+            .iter()
+            .enumerate()
+            .map(|(i, m)| format!("[{}] {}\n    Type: {}, Importance: {:.2}", i + 1, m.content, m.memory_type, m.importance))
+            .collect::<Vec<_>>()
+            .join("\n\n");
+
+        let prompt = format!(r#"You are a MEMORY SYNTHESIS AI. Your goal is to find patterns in fragmented user memories and create coherent insights.
+
+STRICT RULES:
+1. ONLY create insights directly supported by the fragments - NEVER hallucinate
+2. If no clear pattern exists, return no_synthesis: true
+3. NEVER infer medical conditions, allergies, or health issues unless EXPLICITLY stated in fragments
+4. Keep synthesized insight to ONE clear statement (max 2 sentences)
+5. Set importance based on: how many fragments support it (more = higher) and how certain you are
+
+## Fragments (user memories):
+{}
+
+## Response Format (JSON only, no other text):
+{{
+  "syntheses": [
+    {{
+      "insight": "what the user prefers/knows/does (factual)",
+      "confidence": 0.0-1.0,
+      "supporting_fragments": [1, 2, 3],
+      "reasoning": "why this synthesis is valid",
+      "importance": 0.0-1.0,
+      "memory_type": "preference|fact|rule"
+    }}
+  ],
+  "no_synthesis": false,
+  "reason": ""
+}}
+"#, fragments_text);
+
+        let base_url = config.llm_base_url.unwrap_or_else(|| "http://localhost:11434".to_string());
+        let model = config.llm_model.clone();
+
+        let client = reqwest::Client::builder()
+            .timeout(std::time::Duration::from_secs(45))
+            .build()
+            .unwrap_or_default();
+
+        let request_body = serde_json::json!({
+            "model": model,
+            "messages": [{"role": "user", "content": prompt}],
+            "stream": false
+        });
+
+        let response = match client.post(format!("{}/api/chat", base_url)).json(&request_body).send().await {
+            Ok(resp) if resp.status().is_success() => match resp.json::<serde_json::Value>().await {
+                Ok(json) => json,
+                _ => return Ok(SynthesisResult {
+                    fragments_analyzed: fragments.len(),
+                    syntheses_created: 0,
+                    syntheses: vec![],
+                    warnings: vec!["Failed to parse LLM response".to_string()],
+                })
+            },
+            _ => return Ok(SynthesisResult {
+                fragments_analyzed: fragments.len(),
+                syntheses_created: 0,
+                syntheses: vec![],
+                warnings: vec!["LLM request failed".to_string()],
+            })
+        };
+
+        let llm_response: LlmSynthesisResponse = match serde_json::from_value(response) {
+            Ok(r) => r,
+            Err(e) => return Ok(SynthesisResult {
+                fragments_analyzed: fragments.len(),
+                syntheses_created: 0,
+                syntheses: vec![],
+                warnings: vec![format!("Failed to parse JSON: {}", e)],
+            })
+        };
+
+        if llm_response.no_synthesis.unwrap_or(false) {
+            return Ok(SynthesisResult {
+                fragments_analyzed: fragments.len(),
+                syntheses_created: 0,
+                syntheses: vec![],
+                warnings: vec![llm_response.reason.unwrap_or_else(|| "No clear pattern found".to_string())],
+            });
+        }
+
+        let syntheses = match llm_response.syntheses {
+            Some(s) => s,
+            None => return Ok(SynthesisResult {
+                fragments_analyzed: fragments.len(),
+                syntheses_created: 0,
+                syntheses: vec![],
+                warnings: vec!["No syntheses in response".to_string()],
+            }),
+        };
+
+        let mut created_syntheses: Vec<CreatedSynthesis> = vec![];
+        let mut warnings: Vec<String> = vec![];
+
+        for synthesis in syntheses.into_iter().take(2) {
+            if synthesis.confidence < 0.6 {
+                warnings.push(format!("Skipped low confidence synthesis: {:.2}", synthesis.confidence));
+                continue;
+            }
+
+            let content_lower = synthesis.insight.to_lowercase();
+            let has_blocked = BLOCKED_KEYWORDS.iter().any(|kw| content_lower.contains(kw));
+            if has_blocked {
+                warnings.push(format!("Blocked synthesis with medical keywords: {}", &synthesis.insight[..synthesis.insight.len().min(50)]));
+                continue;
+            }
+
+            let importance = synthesis.importance.unwrap_or(0.7).clamp(0.1, 0.95);
+            let memory_type = synthesis.memory_type.unwrap_or_else(|| "fact".to_string());
+
+            let now = chrono::Utc::now().to_rfc3339();
+            let id = Uuid::new_v4().to_string();
+            let tags = serde_json::json!(["synthesized", "insight"]);
+
+            let embedding = if let Some(ref embedder) = self.embedder {
+                embedder.embed(&synthesis.insight).await.ok().map(|e| e.vector)
+            } else {
+                None
+            };
+
+            let embedding_blob: Option<Vec<u8>> = embedding.map(|v| {
+                let mut blob = Vec::with_capacity(v.len() * 4);
+                for f in v {
+                    blob.extend_from_slice(&f.to_le_bytes());
+                }
+                blob
+            });
+
+            let embedding_model = self.embedder.as_ref().map(|e| e.model.clone());
+
+            let conn = self.conn.clone();
+            let id_clone = id.clone();
+            let content_clone = synthesis.insight.clone();
+            let reasoning_clone = synthesis.reasoning.clone().unwrap_or_default();
+            let tags_str = tags.to_string();
+            let memory_type_clone = memory_type.clone();
+            let embedding_blob_clone = embedding_blob.clone();
+            let embedding_model_clone = embedding_model.clone();
+
+            tokio::task::spawn_blocking(move || {
+                let conn = conn.blocking_lock();
+                conn.execute(
+                    "INSERT INTO memories (id, session_id, category, content, importance, emotional_tone, arousal, embedding, embedding_model, embedding_created_at, tags, memory_type, access_count, created_at, updated_at, consolidated, is_synthesis, synthesis_reasoning, source, scope) VALUES (?1, NULL, 'fact', ?2, ?3, 0.0, 0.0, ?4, ?5, ?6, ?7, ?8, 0, ?6, ?6, 1, 1, ?9, 'agent', 'global')",
+                    params![
+                        id_clone,
+                        content_clone,
+                        importance,
+                        embedding_blob_clone,
+                        embedding_model_clone,
+                        now,
+                        tags_str,
+                        memory_type_clone,
+                        reasoning_clone
+                    ],
+                )?;
+                Ok::<_, rusqlite::Error>(())
+            }).await??;
+
+            for fragment in &fragments {
+                let conn = self.conn.clone();
+                let fragment_id = fragment.id.clone();
+                let synthesis_id = id.clone();
+                tokio::task::spawn_blocking(move || {
+                    let conn = conn.blocking_lock();
+                    conn.execute("UPDATE memories SET synthesis_id = ?1 WHERE id = ?2", params![synthesis_id, fragment_id])?;
+                    Ok::<_, rusqlite::Error>(())
+                }).await??;
+            }
+
+            tracing::info!("   Created synthesis: {} (confidence: {:.2})", &synthesis.insight[..synthesis.insight.len().min(50)], synthesis.confidence);
+
+            created_syntheses.push(CreatedSynthesis {
+                id,
+                content: synthesis.insight,
+                importance,
+                memory_type,
+            });
+        }
+
+        Ok(SynthesisResult {
+            fragments_analyzed: fragments.len(),
+            syntheses_created: created_syntheses.len(),
+            syntheses: created_syntheses,
+            warnings,
+        })
     }
 
     fn get_stability_for_category(category: &str) -> f64 {

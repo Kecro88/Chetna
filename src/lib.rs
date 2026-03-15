@@ -6,13 +6,11 @@
 
 pub mod db;
 pub mod api;
-pub mod consolidate;
 pub mod mcp;
 pub mod web;
 pub mod config;
 pub mod config_file;
 pub mod cache;
-pub mod multimodal;
 pub mod scheduler;
 
 pub use db::brain::Brain;

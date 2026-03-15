@@ -9,8 +9,23 @@ A hyper-fast, standalone memory system written in Rust that combines the best of
 ## Recent Improvements
 
 ### Security
-- **API Authentication** - Web dashboard and API endpoints are now protected. Only `/health` and `/` are public.
+- **API Authentication** - Web dashboard and API endpoints are now properly protected via middleware. Only `/health` and `/` are public.
 - **API Key Methods** - Added clear methods: `get_embedding_api_key()`, `get_llm_api_key()`, `get_user_auth_api_key()`
+
+### Code Cleanup (v0.2.0)
+To keep Chetna lean and focused, the following unused features were removed:
+- **Skills System** - API endpoints existed but no execution backend
+- **Procedures System** - Returned fake success, no actual execution
+- **Multi-modal Memory** - Stub functions with no real processing
+- **REM Consolidation** - Neuroscience theater, no real implementation
+- **Unused Dependencies** - Removed nalgebra, async-trait, tracing-appender, thiserror
+
+### Web UI
+- **Auth Handling** - API key input banner with localStorage persistence
+- **Loading Indicators** - Global spinner overlay and inline spinners for all operations
+- **Toast Notifications** - Success/error feedback for all user actions
+- **Category Filters** - Filter memories by type (Facts, Preferences, Rules, Experiences)
+- **Deleted Memories** - View and restore deleted memories
 
 ### Reliability
 - **Error Logging** - API errors are now properly logged for debugging
@@ -42,11 +57,9 @@ A hyper-fast, standalone memory system written in Rust that combines the best of
 - **Model Selector** - Choose embedding model via API or web UI
 
 ### Memory Intelligence
-- **REM Consolidation** - Neuroscience-inspired memory consolidation (now fully functional)
 - **LLM Re-scoring** - Use LLM to re-evaluate memory importance
 - **Ebbinghaus Decay** - Time-based importance decay formula (fixed: access count multiplies protection)
 - **Auto-Scoring** - Keyword-based importance/valence/arousal scoring
-- **Memory Relationships** - Track connections (related, similar, contradicts, supports, etc.)
 - **Context Building** - Token-limited context for AI prompts
 
 ### Performance
@@ -54,19 +67,6 @@ A hyper-fast, standalone memory system written in Rust that combines the best of
 - **FTS5 Search** - Full-text keyword search
 - **Async/Await** - Non-blocking operations
 - **Batch Processing** - Semantic search scales to millions of memories
-
-### Multi-Modal
-- **Image Support** - Store image memories with metadata
-- **Audio Support** - Store audio memories
-- **Video Support** - Store video memories
-- **Document Support** - PDF, DOC, TXT support
-
-### Web Dashboard
-- **Memory Operations** - Run LLM consolidation, apply decay, flush low-importance memories
-- **Semantic Search** - Search memories by meaning with configurable result limit
-- **Context Builder** - Build token-limited context for AI prompts
-- **Connection Status** - Real-time embedding/LLM connection monitoring
-- **Memory Management** - Create, edit, delete, pin memories
 
 ### Integration
 - **HTTP API** - Full REST API
@@ -1253,17 +1253,11 @@ await fetch('http://localhost:1987/mcp', {
 - `GET /api/session/:id` - Get session
 - `POST /api/session/:id/end` - End session
 
-### Skills
-- `GET /api/skill` - List skills
-- `POST /api/skill` - Create skill
-- `GET /api/skill/:id` - Get skill
-- `DELETE /api/skill/:id` - Delete skill
+### Skills (Deprecated - Removed in v0.2.0)
+> Skills system was removed. It had API endpoints but no execution backend.
 
-### Procedures
-- `GET /api/procedure` - List procedures
-- `POST /api/procedure` - Create procedure
-- `GET /api/procedure/:id` - Get procedure
-- `POST /api/procedure/:id/execute` - Execute procedure
+### Procedures (Deprecated - Removed in v0.2.0)
+> Procedures system was removed. It returned fake success without actual execution.
 
 ### System
 - `GET /health` - Health check
@@ -1291,9 +1285,10 @@ await fetch('http://localhost:1987/mcp', {
 |------|-----|-------------|
 | Dashboard | `/` | Memory operations, search, context builder |
 | Memories | `/memories` | Full memory list with CRUD operations |
-| Skills | `/skills` | Skill management |
 | Sessions | `/sessions` | Session management |
 | Settings | `/settings` | Embedding/LLM configuration |
+
+> Note: Skills page was removed in v0.2.0 (feature was not implemented)
 
 ---
 

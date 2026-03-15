@@ -27,15 +27,15 @@ uuid = { version = "1.6", features = ["v4", "serde"] }
 chrono = { version = "0.4", features = ["serde"] }
 
 # Async traits
-async-trait = "0.1"
+# async-trait = "0.1"
 
 # Logging
 tracing = "0.1"
 tracing-subscriber = { version = "0.3", features = ["env-filter"] }
-tracing-appender = "0.2"
+# tracing-appender = "0.2"
 
 # Error handling
-thiserror = "1.0"
+# thiserror = "1.0"
 anyhow = "1.0"
 
 # Environment
@@ -51,7 +51,7 @@ sha2 = "0.10"
 lru = "0.12"
 
 # Linear algebra for PCA
-nalgebra = "0.32"
+# nalgebra = "0.32"
 
 # Async LRU cache
 # futures = "0.3"

@@ -1,14 +1,14 @@
 pub mod memory;
 pub mod session;
-pub mod skill;
-pub mod procedure;
 pub mod stats;
 pub mod config_api;
 pub mod auth;
 
 use axum::{extract::State, Router, routing::{get, post}, Json};
+use serde::Deserialize;
 use std::sync::Arc;
 use crate::{Brain, cache::SessionCache, config, config_file::UserConfig};
+use crate::api::auth::api_key_auth;
 
 pub fn create_router(
     brain: Arc<Brain>,
@@ -17,12 +17,9 @@ pub fn create_router(
 ) -> Router<(Arc<Brain>, Arc<SessionCache>, Arc<tokio::sync::RwLock<UserConfig>>)> {
     let state = (brain.clone(), session_cache.clone(), user_config.clone());
     
-    Router::new()
-        .route("/health", get(health))
+    let api_router = Router::new()
         .nest("/api/memory", memory::router(brain.clone()))
         .nest("/api/session", session::router(brain.clone()))
-        .nest("/api/skill", skill::router(brain.clone()))
-        .nest("/api/procedure", procedure::router(brain.clone()))
         .nest("/api/stats", stats::router(brain.clone()))
         .route("/api/config/models", get(list_models))
         .route("/api/config/cache", get(cache_stats).post(clear_cache))
@@ -33,11 +30,18 @@ pub fn create_router(
         .route("/api/config/consolidation/set", post(set_consolidation_settings))
         .route("/api/config/consolidation/status", get(consolidation_status))
         .route("/api/memory/consolidate", post(manual_consolidate))
+        .route("/api/memory/synthesize", post(synthesize_memories))
         .route("/api/memory/decay", post(run_decay))
         .route("/api/memory/flush", post(flush_low_importance))
         .route("/api/status/connections", get(connection_status))
+        .route("/api/capabilities", get(capabilities))
         .route("/api/config/user", get(get_user_config).post(set_user_config))
         .route("/mcp", get(mcp_list_tools).post(mcp_handle))
+        .layer(axum::middleware::from_fn_with_state(user_config.clone(), api_key_auth));
+
+    Router::new()
+        .route("/health", get(health))
+        .merge(api_router)
         .with_state(state)
 }
 
@@ -172,6 +176,75 @@ async fn connection_status(
             "connected": llm_connected,
             "model": llm_model_name,
             "base_url": llm_base_url,
+        }
+    }))
+}
+
+async fn capabilities(
+    State((brain, _cache, user_config)): State<(Arc<Brain>, Arc<SessionCache>, Arc<tokio::sync::RwLock<UserConfig>>)>,
+) -> axum::Json<serde_json::Value> {
+    let has_embedder = brain.has_embedder();
+    let config_guard = user_config.read().await;
+    
+    let base_url = config_guard.embedding_base_url.clone().unwrap_or_else(|| "http://localhost:11434".to_string());
+    let model = config_guard.embedding_model.clone().unwrap_or_else(|| "nomic-embed-text".to_string());
+    let llm_base_url = config_guard.llm_base_url.clone().unwrap_or_else(|| "http://localhost:11434".to_string());
+    let llm_model = config_guard.llm_model.clone().unwrap_or_else(|| "llama3.2".to_string());
+    let llm_configured = config_guard.llm_model.is_some();
+    drop(config_guard);
+    
+    let embedding_connected = if has_embedder {
+        reqwest::get(format!("{}/api/tags", base_url))
+            .await
+            .map(|r| r.status().is_success())
+            .unwrap_or(false)
+    } else {
+        false
+    };
+    
+    let llm_connected = if llm_configured {
+        reqwest::get(format!("{}/api/tags", llm_base_url))
+            .await
+            .map(|r| r.status().is_success())
+            .unwrap_or(false)
+    } else {
+        false
+    };
+    
+    let _config_guard = user_config.read().await;
+    
+    axum::Json(serde_json::json!({
+        "version": "0.1.0",
+        "features": {
+            "semantic_search": embedding_connected,
+            "memory_synthesis": llm_connected,
+            "context_building": embedding_connected,
+            "mcp_tools": true,
+            "batch_operations": true,
+            "pinning": true,
+            "categories": true,
+            "emotional_memory": true,
+        },
+        "models": {
+            "embedding": {
+                "configured": has_embedder,
+                "connected": embedding_connected,
+                "model": model,
+            },
+            "llm": {
+                "configured": llm_configured,
+                "connected": llm_connected,
+                "model": llm_model,
+            }
+        },
+        "endpoints": {
+            "health": "/health",
+            "memories": "/api/memory",
+            "search": "/api/memory/search",
+            "context": "/api/memory/context",
+            "synthesize": "/api/memory/synthesize",
+            "stats": "/api/stats",
+            "mcp": "/mcp",
         }
     }))
 }
@@ -607,6 +680,38 @@ async fn manual_consolidate(
             "memories_processed": result.0,
             "memories_updated": result.1,
             "message": format!("Processed {} memories, updated importance for {} using LLM", result.0, result.1)
+        })),
+        Err(e) => axum::Json(serde_json::json!({
+            "success": false,
+            "message": format!("Error: {}", e)
+        }))
+    }
+}
+
+#[derive(Deserialize)]
+struct SynthesizeRequest {
+    topic: Option<String>,
+    limit: Option<usize>,
+}
+
+async fn synthesize_memories(
+    State((brain, _cache, _)): State<(Arc<Brain>, Arc<SessionCache>, Arc<tokio::sync::RwLock<UserConfig>>)>,
+    Json(req): Json<SynthesizeRequest>,
+) -> axum::Json<serde_json::Value> {
+    let limit = req.limit.unwrap_or(10);
+    
+    match brain.synthesize_memories(req.topic.as_deref(), limit).await {
+        Ok(result) => axum::Json(serde_json::json!({
+            "success": true,
+            "fragments_analyzed": result.fragments_analyzed,
+            "syntheses_created": result.syntheses_created,
+            "syntheses": result.syntheses,
+            "warnings": result.warnings,
+            "message": if result.syntheses_created > 0 {
+                format!("Created {} synthesis from {} fragments", result.syntheses_created, result.fragments_analyzed)
+            } else {
+                result.warnings.first().cloned().unwrap_or_else(|| "No synthesis created".to_string())
+            }
         })),
         Err(e) => axum::Json(serde_json::json!({
             "success": false,

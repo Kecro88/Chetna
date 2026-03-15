@@ -245,10 +245,22 @@ impl McpServer {
 
         tools.insert("consolidate_run".to_string(), McpTool {
             name: "consolidate_run".to_string(),
-            description: "Run memory consolidation".to_string(),
+            description: "Run memory consolidation (deprecated, use memory_synthesize instead)".to_string(),
             input_schema: serde_json::json!({
                 "type": "object",
                 "properties": {}
+            }),
+        });
+
+        tools.insert("memory_synthesize".to_string(), McpTool {
+            name: "memory_synthesize".to_string(),
+            description: "Synthesize fragmented memories into coherent insights. Finds related memories and uses LLM to create unified insights. Requires minimum 3 fragments.".to_string(),
+            input_schema: serde_json::json!({
+                "type": "object",
+                "properties": {
+                    "topic": {"type": "string", "description": "Optional topic to focus synthesis on"},
+                    "limit": {"type": "number", "default": 10, "description": "Max fragments to analyze"}
+                }
             }),
         });
 
@@ -538,6 +550,24 @@ impl McpServer {
                 let brain = &self.brain;
                 match brain.consolidate_memories().await {
                     Ok(count) => serde_json::json!({"consolidated": count}),
+                    Err(e) => return McpResponse { result: None, error: Some(e.to_string()), id: request.id },
+                }
+            }
+            
+            "memory_synthesize" => {
+                let params = request.params.unwrap_or_default();
+                let brain = &self.brain;
+                
+                let topic = params.get("topic").and_then(|v| v.as_str());
+                let limit = params.get("limit").and_then(|v| v.as_i64()).unwrap_or(10) as usize;
+                
+                match brain.synthesize_memories(topic, limit).await {
+                    Ok(result) => serde_json::json!({
+                        "fragments_analyzed": result.fragments_analyzed,
+                        "syntheses_created": result.syntheses_created,
+                        "syntheses": result.syntheses,
+                        "warnings": result.warnings
+                    }),
                     Err(e) => return McpResponse { result: None, error: Some(e.to_string()), id: request.id },
                 }
             }

@@ -1,12 +1,12 @@
 //! Persistent configuration file management
-//! 
+//!
 //! This module handles saving and loading configuration to a JSON file
 //! so that settings persist across restarts.
 
-use serde::{Deserialize, Serialize};
-use std::path::{Path, PathBuf};
-use std::fs;
 use anyhow::Result;
+use serde::{Deserialize, Serialize};
+use std::fs;
+use std::path::{Path, PathBuf};
 
 /// Persistent user configuration
 #[derive(Debug, Clone, Serialize, Deserialize, Default)]
@@ -19,6 +19,7 @@ pub struct UserConfig {
     pub auto_decay_enabled: Option<bool>,
     pub auto_flush_enabled: Option<bool>,
     pub min_importance_threshold: Option<f64>,
+    pub api_key: Option<String>,
 }
 
 impl UserConfig {
@@ -33,7 +34,7 @@ impl UserConfig {
         if !path.exists() {
             return Ok(Self::default());
         }
-        
+
         let content = fs::read_to_string(&path)?;
         let config: UserConfig = serde_json::from_str(&content)?;
         Ok(config)
@@ -42,12 +43,12 @@ impl UserConfig {
     /// Save configuration to file
     pub fn save(&self) -> Result<()> {
         let path = Self::config_path();
-        
+
         // Ensure directory exists
         if let Some(parent) = path.parent() {
             fs::create_dir_all(parent)?;
         }
-        
+
         let content = serde_json::to_string_pretty(self)?;
         fs::write(&path, content)?;
         Ok(())
@@ -66,21 +67,21 @@ impl UserConfig {
 /// Sync config.json to .env file for backward compatibility
 pub fn sync_to_env(config: &UserConfig) -> Result<()> {
     let env_path = Path::new("ChetnaData/.env");
-    
+
     // Read existing content
     let content = if env_path.exists() {
         fs::read_to_string(env_path)?
     } else {
         String::new()
     };
-    
+
     let mut new_content = String::new();
     let mut updated_keys = std::collections::HashSet::new();
-    
+
     // Process existing lines
     for line in content.lines() {
         let mut modified = false;
-        
+
         if line.starts_with("EMBEDDING_BASE_URL=") {
             if let Some(url) = &config.embedding_base_url {
                 new_content.push_str(&format!("EMBEDDING_BASE_URL={}\n", url));
@@ -130,13 +131,13 @@ pub fn sync_to_env(config: &UserConfig) -> Result<()> {
                 updated_keys.insert("MIN_IMPORTANCE_THRESHOLD");
             }
         }
-        
+
         if !modified {
             new_content.push_str(line);
             new_content.push('\n');
         }
     }
-    
+
     // Add any missing entries
     if let Some(url) = &config.embedding_base_url {
         if !updated_keys.contains("EMBEDDING_BASE_URL") {
@@ -178,7 +179,7 @@ pub fn sync_to_env(config: &UserConfig) -> Result<()> {
             new_content.push_str(&format!("MIN_IMPORTANCE_THRESHOLD={}\n", threshold));
         }
     }
-    
+
     fs::write(env_path, new_content)?;
     Ok(())
 }
