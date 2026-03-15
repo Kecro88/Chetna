@@ -59,11 +59,21 @@ pub fn init_db(conn: &Connection) -> SqliteResult<()> {
             source TEXT NOT NULL DEFAULT 'agent',
             source_tool TEXT,
             scope TEXT NOT NULL DEFAULT 'global',
+            
+            -- Pinning and categorization
+            is_pinned INTEGER NOT NULL DEFAULT 0,
+            memory_category TEXT NOT NULL DEFAULT 'general',
+            
+            -- Ranking
+            last_ranked TEXT,
+            rank_source TEXT,
+            
             deleted_at TEXT
         );
         
         CREATE INDEX IF NOT EXISTS idx_memories_session ON memories(session_id);
         CREATE INDEX IF NOT EXISTS idx_memories_category ON memories(category);
+        CREATE INDEX IF NOT EXISTS idx_memories_memory_category ON memories(memory_category);
         CREATE INDEX IF NOT EXISTS idx_memories_importance ON memories(importance DESC);
         CREATE INDEX IF NOT EXISTS idx_memories_created ON memories(created_at DESC);
         CREATE INDEX IF NOT EXISTS idx_memories_content ON memories(content);
