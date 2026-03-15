@@ -5,9 +5,9 @@ use axum::{
 };
 use std::sync::Arc;
 use serde::Serialize;
-use crate::{Brain, cache::SessionCache, config_file::UserConfig};
+use crate::{Brain, config_file::UserConfig};
 
-pub fn router(_brain: Arc<Brain>) -> Router<(Arc<Brain>, Arc<SessionCache>, Arc<tokio::sync::RwLock<UserConfig>>)> {
+pub fn router(_brain: Arc<Brain>) -> Router<(Arc<Brain>, Arc<tokio::sync::RwLock<UserConfig>>)> {
     Router::new()
         .route("/", get(get_stats))
         
@@ -26,7 +26,7 @@ pub struct StatsResponse {
     pub memory_types: std::collections::HashMap<String, i64>,
 }
 
-async fn get_stats(State((brain, _, _)): State<(Arc<Brain>, Arc<SessionCache>, Arc<tokio::sync::RwLock<UserConfig>>)>) -> Json<StatsResponse> {
+async fn get_stats(State((brain, _)): State<(Arc<Brain>, Arc<tokio::sync::RwLock<UserConfig>>)>) -> Json<StatsResponse> {
     let stats = brain.get_stats().await.unwrap_or(StatsResponse {
         total_memories: 0,
         active_memories: 0,

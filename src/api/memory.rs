@@ -6,7 +6,7 @@ use axum::{
 };
 use std::sync::Arc;
 use serde::{Deserialize, Serialize};
-use crate::{Brain, cache::SessionCache, config_file::UserConfig};
+use crate::{Brain, config_file::UserConfig};
 use tracing::error;
 
 const MAX_CONTENT_LENGTH: usize = 50_000;
@@ -19,7 +19,7 @@ where T: std::fmt::Debug {
     StatusCode::INTERNAL_SERVER_ERROR
 }
 
-pub fn router(_brain: Arc<Brain>) -> Router<(Arc<Brain>, Arc<SessionCache>, Arc<tokio::sync::RwLock<UserConfig>>)> {
+pub fn router(_brain: Arc<Brain>) -> Router<(Arc<Brain>, Arc<tokio::sync::RwLock<UserConfig>>)> {
     Router::new()
         .route("/", get(list_memories).post(create_memory))
         .route("/batch", post(create_memories_batch))
@@ -111,7 +111,7 @@ pub struct ContextResponse {
     pub context: String,
 }
 
-async fn list_memories(State((brain, _, _)): State<(Arc<Brain>, Arc<SessionCache>, Arc<tokio::sync::RwLock<UserConfig>>)>, Query(params): Query<ListParams>) -> Result<Json<Vec<MemoryResponse>>, StatusCode> {
+async fn list_memories(State((brain, _)): State<(Arc<Brain>, Arc<tokio::sync::RwLock<UserConfig>>)>, Query(params): Query<ListParams>) -> Result<Json<Vec<MemoryResponse>>, StatusCode> {
     let limit = params.limit.unwrap_or(100);
     let category = params.category;
 
@@ -148,7 +148,7 @@ struct ListParams {
     category: Option<String>,
 }
 
-async fn get_memory(State((brain, _, _)): State<(Arc<Brain>, Arc<SessionCache>, Arc<tokio::sync::RwLock<UserConfig>>)>, axum::extract::Path(id): axum::extract::Path<String>) -> Result<Json<MemoryResponse>, String> {
+async fn get_memory(State((brain, _)): State<(Arc<Brain>, Arc<tokio::sync::RwLock<UserConfig>>)>, axum::extract::Path(id): axum::extract::Path<String>) -> Result<Json<MemoryResponse>, String> {
     let memory = brain.get_memory(&id).await.map_err(|e| e.to_string())?;
     Ok(Json(MemoryResponse {
         id: memory.id,
@@ -172,7 +172,7 @@ async fn get_memory(State((brain, _, _)): State<(Arc<Brain>, Arc<SessionCache>, 
 }
 
 async fn create_memory(
-    State((brain, _, _)): State<(Arc<Brain>, Arc<SessionCache>, Arc<tokio::sync::RwLock<UserConfig>>)>,
+    State((brain, _)): State<(Arc<Brain>, Arc<tokio::sync::RwLock<UserConfig>>)>,
     Json(req): Json<CreateMemoryRequest>,
 ) -> Result<Json<MemoryResponse>, String> {
     // Input validation
@@ -243,7 +243,7 @@ async fn create_memory(
 }
 
 async fn create_memories_batch(
-    State((brain, _, _)): State<(Arc<Brain>, Arc<SessionCache>, Arc<tokio::sync::RwLock<UserConfig>>)>,
+    State((brain, _)): State<(Arc<Brain>, Arc<tokio::sync::RwLock<UserConfig>>)>,
     Json(req): Json<BatchMemoryRequest>,
 ) -> Result<Json<BatchMemoryResponse>, StatusCode> {
     let mut results = Vec::new();
@@ -273,14 +273,18 @@ async fn create_memories_batch(
                 });
                 continue;
             }
+            let mut has_tag_error = false;
             for tag in tags {
                 if tag.len() > MAX_TAG_LENGTH {
                     failures.push(BatchMemoryError {
                         index,
                         error: format!("Tag '{}' exceeds maximum length of {} characters", tag, MAX_TAG_LENGTH),
                     });
-                    continue;
+                    has_tag_error = true;
                 }
+            }
+            if has_tag_error {
+                continue;
             }
         }
 
@@ -344,7 +348,7 @@ async fn create_memories_batch(
 }
 
 async fn delete_memory(
-    State((brain, _, _)): State<(Arc<Brain>, Arc<SessionCache>, Arc<tokio::sync::RwLock<UserConfig>>)>,
+    State((brain, _)): State<(Arc<Brain>, Arc<tokio::sync::RwLock<UserConfig>>)>,
     axum::extract::Path(id): axum::extract::Path<String>,
 ) -> Result<Json<serde_json::Value>, String> {
     brain.soft_delete_memory(&id).await.map_err(|e| e.to_string())?;
@@ -356,7 +360,7 @@ async fn delete_memory(
 }
 
 async fn search_memories(
-    State((brain, _, _)): State<(Arc<Brain>, Arc<SessionCache>, Arc<tokio::sync::RwLock<UserConfig>>)>,
+    State((brain, _)): State<(Arc<Brain>, Arc<tokio::sync::RwLock<UserConfig>>)>,
     Query(params): Query<SearchRequest>,
 ) -> Result<Json<Vec<MemoryResponse>>, StatusCode> {
     let limit = params.limit.unwrap_or(20);
@@ -384,7 +388,7 @@ async fn search_memories(
 }
 
 async fn search_memories_post(
-    State((brain, _, _)): State<(Arc<Brain>, Arc<SessionCache>, Arc<tokio::sync::RwLock<UserConfig>>)>,
+    State((brain, _)): State<(Arc<Brain>, Arc<tokio::sync::RwLock<UserConfig>>)>,
     Json(req): Json<SearchRequest>,
 ) -> Result<Json<Vec<MemoryResponse>>, StatusCode> {
     let limit = req.limit.unwrap_or(20);
@@ -412,7 +416,7 @@ async fn search_memories_post(
 }
 
 async fn semantic_search(
-    State((brain, _, _)): State<(Arc<Brain>, Arc<SessionCache>, Arc<tokio::sync::RwLock<UserConfig>>)>,
+    State((brain, _)): State<(Arc<Brain>, Arc<tokio::sync::RwLock<UserConfig>>)>,
     Query(params): Query<SearchRequest>,
 ) -> Result<Json<Vec<MemoryResponse>>, StatusCode> {
     let limit = params.limit.unwrap_or(20);
@@ -442,7 +446,7 @@ async fn semantic_search(
 }
 
 async fn get_related_memories(
-    State((brain, _, _)): State<(Arc<Brain>, Arc<SessionCache>, Arc<tokio::sync::RwLock<UserConfig>>)>,
+    State((brain, _)): State<(Arc<Brain>, Arc<tokio::sync::RwLock<UserConfig>>)>,
     axum::extract::Path(id): axum::extract::Path<String>,
     Query(params): Query<ListParams>,
 ) -> Result<Json<Vec<MemoryResponse>>, StatusCode> {
@@ -471,7 +475,7 @@ async fn get_related_memories(
     }).collect()))
 }
 
-async fn prune_memories(State((brain, _, _)): State<(Arc<Brain>, Arc<SessionCache>, Arc<tokio::sync::RwLock<UserConfig>>)>) -> Result<Json<serde_json::Value>, StatusCode> {
+async fn prune_memories(State((brain, _)): State<(Arc<Brain>, Arc<tokio::sync::RwLock<UserConfig>>)>) -> Result<Json<serde_json::Value>, StatusCode> {
     let count = brain.prune_memories(30, 0.1).await.map_err(|_| StatusCode::INTERNAL_SERVER_ERROR)?;
     Ok(Json(serde_json::json!({
         "pruned": count,
@@ -480,7 +484,7 @@ async fn prune_memories(State((brain, _, _)): State<(Arc<Brain>, Arc<SessionCach
 }
 
 async fn build_context(
-    State((brain, _, _)): State<(Arc<Brain>, Arc<SessionCache>, Arc<tokio::sync::RwLock<UserConfig>>)>,
+    State((brain, _)): State<(Arc<Brain>, Arc<tokio::sync::RwLock<UserConfig>>)>,
     Json(req): Json<ContextRequest>,
 ) -> Result<Json<serde_json::Value>, StatusCode> {
     let max_tokens = req.max_tokens.unwrap_or(4000);
@@ -491,7 +495,7 @@ async fn build_context(
     Ok(Json(result))
 }
 
-async fn embed_existing_memories(State((brain, _, _)): State<(Arc<Brain>, Arc<SessionCache>, Arc<tokio::sync::RwLock<UserConfig>>)>) -> Result<Json<serde_json::Value>, StatusCode> {
+async fn embed_existing_memories(State((brain, _)): State<(Arc<Brain>, Arc<tokio::sync::RwLock<UserConfig>>)>) -> Result<Json<serde_json::Value>, StatusCode> {
     let count = brain.embed_existing_memories().await.map_err(|_| StatusCode::INTERNAL_SERVER_ERROR)?;
     Ok(Json(serde_json::json!({
         "embedded": count,
@@ -500,7 +504,7 @@ async fn embed_existing_memories(State((brain, _, _)): State<(Arc<Brain>, Arc<Se
 }
 
 async fn pin_memory(
-    State((brain, _, _)): State<(Arc<Brain>, Arc<SessionCache>, Arc<tokio::sync::RwLock<UserConfig>>)>,
+    State((brain, _)): State<(Arc<Brain>, Arc<tokio::sync::RwLock<UserConfig>>)>,
     axum::extract::Path(id): axum::extract::Path<String>,
 ) -> Json<serde_json::Value> {
     match brain.set_memory_pinned(&id, true).await {
@@ -510,7 +514,7 @@ async fn pin_memory(
 }
 
 async fn unpin_memory(
-    State((brain, _, _)): State<(Arc<Brain>, Arc<SessionCache>, Arc<tokio::sync::RwLock<UserConfig>>)>,
+    State((brain, _)): State<(Arc<Brain>, Arc<tokio::sync::RwLock<UserConfig>>)>,
     axum::extract::Path(id): axum::extract::Path<String>,
 ) -> Json<serde_json::Value> {
     match brain.set_memory_pinned(&id, false).await {
@@ -525,7 +529,7 @@ pub struct SetCategoryRequest {
 }
 
 async fn set_memory_category(
-    State((brain, _, _)): State<(Arc<Brain>, Arc<SessionCache>, Arc<tokio::sync::RwLock<UserConfig>>)>,
+    State((brain, _)): State<(Arc<Brain>, Arc<tokio::sync::RwLock<UserConfig>>)>,
     axum::extract::Path(id): axum::extract::Path<String>,
     Json(req): Json<SetCategoryRequest>,
 ) -> Json<serde_json::Value> {
@@ -542,7 +546,7 @@ pub struct UpdateMemoryRequest {
 }
 
 async fn update_memory(
-    State((brain, _, _)): State<(Arc<Brain>, Arc<SessionCache>, Arc<tokio::sync::RwLock<UserConfig>>)>,
+    State((brain, _)): State<(Arc<Brain>, Arc<tokio::sync::RwLock<UserConfig>>)>,
     axum::extract::Path(id): axum::extract::Path<String>,
     Json(req): Json<UpdateMemoryRequest>,
 ) -> Json<serde_json::Value> {
@@ -560,7 +564,7 @@ async fn update_memory(
 }
 
 async fn restore_memory(
-    State((brain, _, _)): State<(Arc<Brain>, Arc<SessionCache>, Arc<tokio::sync::RwLock<UserConfig>>)>,
+    State((brain, _)): State<(Arc<Brain>, Arc<tokio::sync::RwLock<UserConfig>>)>,
     axum::extract::Path(id): axum::extract::Path<String>,
 ) -> Result<Json<serde_json::Value>, String> {
     brain.restore_memory(&id).await.map_err(|e| e.to_string())?;
@@ -568,7 +572,7 @@ async fn restore_memory(
 }
 
 async fn list_deleted_memories(
-    State((brain, _, _)): State<(Arc<Brain>, Arc<SessionCache>, Arc<tokio::sync::RwLock<UserConfig>>)>,
+    State((brain, _)): State<(Arc<Brain>, Arc<tokio::sync::RwLock<UserConfig>>)>,
     Query(params): Query<ListParams>,
 ) -> Result<Json<Vec<MemoryResponse>>, StatusCode> {
     let limit = params.limit.unwrap_or(100);

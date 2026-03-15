@@ -5,9 +5,9 @@ use axum::{
 };
 use std::sync::Arc;
 use serde::{Deserialize, Serialize};
-use crate::{Brain, cache::SessionCache, config_file::UserConfig};
+use crate::{Brain, config_file::UserConfig};
 
-pub fn router(_brain: Arc<Brain>) -> Router<(Arc<Brain>, Arc<SessionCache>, Arc<tokio::sync::RwLock<UserConfig>>)> {
+pub fn router(_brain: Arc<Brain>) -> Router<(Arc<Brain>, Arc<tokio::sync::RwLock<UserConfig>>)> {
     Router::new()
         .route("/", get(list_skills).post(create_skill))
         .route("/:id", get(get_skill).delete(delete_skill))
@@ -32,7 +32,7 @@ pub struct SkillResponse {
     pub created_at: String,
 }
 
-async fn list_skills(State((brain, _, _)): State<(Arc<Brain>, Arc<SessionCache>, Arc<tokio::sync::RwLock<UserConfig>>)>) -> Json<Vec<SkillResponse>> {
+async fn list_skills(State((brain, _)): State<(Arc<Brain>, Arc<tokio::sync::RwLock<UserConfig>>)>) -> Json<Vec<SkillResponse>> {
     let skills = brain.list_skills().await.unwrap_or_default();
     Json(skills.into_iter().map(|s| SkillResponse {
         id: s.id,
@@ -45,7 +45,7 @@ async fn list_skills(State((brain, _, _)): State<(Arc<Brain>, Arc<SessionCache>,
 }
 
 async fn get_skill(
-    State((brain, _, _)): State<(Arc<Brain>, Arc<SessionCache>, Arc<tokio::sync::RwLock<UserConfig>>)>,
+    State((brain, _)): State<(Arc<Brain>, Arc<tokio::sync::RwLock<UserConfig>>)>,
     axum::extract::Path(id): axum::extract::Path<String>,
 ) -> Result<Json<SkillResponse>, String> {
     let skill = brain.get_skill(&id).await.map_err(|e| e.to_string())?;
@@ -60,7 +60,7 @@ async fn get_skill(
 }
 
 async fn create_skill(
-    State((brain, _, _)): State<(Arc<Brain>, Arc<SessionCache>, Arc<tokio::sync::RwLock<UserConfig>>)>,
+    State((brain, _)): State<(Arc<Brain>, Arc<tokio::sync::RwLock<UserConfig>>)>,
     Json(req): Json<CreateSkillRequest>,
 ) -> Result<Json<SkillResponse>, String> {
     let id = brain.create_skill(&req.name, &req.description, &req.code, &req.language)
@@ -78,7 +78,7 @@ async fn create_skill(
 }
 
 async fn delete_skill(
-    State((brain, _, _)): State<(Arc<Brain>, Arc<SessionCache>, Arc<tokio::sync::RwLock<UserConfig>>)>,
+    State((brain, _)): State<(Arc<Brain>, Arc<tokio::sync::RwLock<UserConfig>>)>,
     axum::extract::Path(id): axum::extract::Path<String>,
 ) -> Result<Json<()>, String> {
     brain.delete_skill(&id).await.map_err(|e| e.to_string())?;

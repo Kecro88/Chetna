@@ -36,9 +36,7 @@ pub struct McpServer {
 
 impl McpServer {
     pub fn new(_brain: Arc<Mutex<Brain>>) -> Self {
-        // For backward compatibility, extract the brain from the mutex
-        // Note: This is a simplified constructor for testing
-        Self::new_with_brain(Arc::new(Brain::new(":memory:").unwrap_or_else(|_| Brain::new_with_embedder(":memory:", None).unwrap())))
+        panic!("McpServer::new() is deprecated. Use McpServer::new_with_brain() with a real Brain instance for production. This constructor creates an in-memory database which is only suitable for testing.")
     }
 
     pub fn new_with_brain(brain: Arc<Brain>) -> Self {
@@ -604,8 +602,6 @@ impl McpServer {
 
 impl Default for McpServer {
     fn default() -> Self {
-        // Use a valid default database path
-        // Note: This is primarily for type compatibility; production code should use McpServer::new_with_brain()
-        Self::new_with_brain(Arc::new(Brain::new(":memory:").unwrap_or_else(|_| Brain::new_with_embedder(":memory:", None).unwrap())))
+        panic!("McpServer::default() is not supported. Use McpServer::new_with_brain() with a real Brain instance. In-memory database is not suitable for production use.");
     }
 }

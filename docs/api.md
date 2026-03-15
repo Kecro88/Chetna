@@ -378,54 +378,15 @@ Delete a session.
 
 ---
 
-## Skills
+## Skills [DEPRECATED]
 
-### GET /api/skill
-
-List all skills.
-
-### POST /api/skill
-
-Create a new skill.
-
-**Request Body:**
-```json
-{
-  "name": "greet_user",
-  "description": "Greets the user",
-  "code": "def greet(name): return f'Hello, {name}!'",
-  "language": "python"
-}
-```
-
-### DELETE /api/skill/:id
-
-Delete a skill.
+> ⚠️ Removed in v0.2.0 - Skills system was not implemented
 
 ---
 
-## Procedures
+## Procedures [DEPRECATED]
 
-### GET /api/procedure
-
-List all procedures.
-
-### POST /api/procedure
-
-Create a new procedure.
-
-**Request Body:**
-```json
-{
-  "name": "deploy_app",
-  "description": "Deploy the application",
-  "steps": ["git pull", "docker build", "docker push"]
-}
-```
-
-### POST /api/procedure/:id/execute
-
-Execute a procedure.
+> ⚠️ Removed in v0.2.0 - Procedures system was not implemented
 
 ---
 
@@ -443,15 +404,12 @@ Get system statistics.
   "deleted_memories": 5,
   "total_sessions": 10,
   "active_sessions": 2,
-  "total_skills": 5,
-  "total_procedures": 3,
   "avg_importance": 0.65,
   "memory_types": {
     "fact": 50,
     "preference": 30,
     "rule": 15,
-    "experience": 3,
-    "skill_learned": 2
+    "experience": 3
   }
 }
 ```

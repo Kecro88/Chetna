@@ -5,13 +5,14 @@ use axum::{
 };
 use std::sync::Arc;
 use serde::{Deserialize, Serialize};
-use crate::{Brain, cache::SessionCache};
+use crate::{Brain, config_file::UserConfig};
 
-pub fn router(_brain: Arc<Brain>) -> Router<(Arc<Brain>, Arc<SessionCache>)> {
+pub fn router(brain: Arc<Brain>) -> Router<(Arc<Brain>, Arc<tokio::sync::RwLock<UserConfig>>)> {
     Router::new()
         .route("/", get(get_config))
         .route("/embedding/set", post(set_embedding_model))
         .route("/llm/set", post(set_llm_model))
+        .with_state((brain, Arc::new(tokio::sync::RwLock::new(UserConfig::default()))))
 }
 
 #[derive(Debug, Serialize, Deserialize)]
@@ -47,7 +48,7 @@ pub struct SetModelRequest {
 }
 
 async fn set_embedding_model(
-    State((_brain, _)): State<(Arc<Brain>, Arc<SessionCache>)>,
+    State((_brain, _)): State<(Arc<Brain>, Arc<tokio::sync::RwLock<UserConfig>>)>,
     Json(req): Json<SetModelRequest>,
 ) -> Json<serde_json::Value> {
     // Save to config/database
@@ -61,7 +62,7 @@ async fn set_embedding_model(
 }
 
 async fn set_llm_model(
-    State((_brain, _)): State<(Arc<Brain>, Arc<SessionCache>)>,
+    State((_brain, _)): State<(Arc<Brain>, Arc<tokio::sync::RwLock<UserConfig>>)>,
     Json(req): Json<SetModelRequest>,
 ) -> Json<serde_json::Value> {
     Json(serde_json::json!({

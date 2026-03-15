@@ -10,7 +10,6 @@ pub mod mcp;
 pub mod web;
 pub mod config;
 pub mod config_file;
-pub mod cache;
 pub mod scheduler;
 
 pub use db::brain::Brain;
@@ -20,13 +19,13 @@ pub use config_file::UserConfig;
 use anyhow::Result;
 use axum::Router;
 use std::sync::Arc;
+use tracing::info;
 use tracing_subscriber::{layer::SubscriberExt, util::SubscriberInitExt};
 
 pub struct AppState {
     pub brain: Arc<Brain>,
     pub config: Config,
     pub user_config: Arc<tokio::sync::RwLock<UserConfig>>,
-    pub session_cache: Arc<cache::SessionCache>,
 }
 
 impl AppState {
@@ -44,27 +43,35 @@ impl AppState {
 
         let brain = Brain::new_with_embedder(&config.db_path, embedder_config)?;
 
-        let session_cache = Arc::new(cache::SessionCache::new(config.session_cache_size));
-
-        // Load user config from file
-        let user_config = UserConfig::load().unwrap_or_default();
+        // Load user config from file with proper error handling
+        let user_config = match UserConfig::load() {
+            Ok(cfg) => {
+                info!("✅ User config loaded from {}", UserConfig::config_path().display());
+                cfg
+            }
+            Err(e) => {
+                tracing::warn!(
+                    "Failed to load user config (using defaults): {}",
+                    e
+                );
+                UserConfig::default()
+            }
+        };
 
         Ok(Self {
             brain: Arc::new(brain),
             config: config.clone(),
             user_config: Arc::new(tokio::sync::RwLock::new(user_config)),
-            session_cache,
         })
     }
 }
 
 pub fn create_router(state: AppState) -> Router {
     let brain = state.brain.clone();
-    let session_cache = state.session_cache.clone();
     let user_config = state.user_config.clone();
-    api::create_router(brain.clone(), session_cache.clone(), user_config.clone())
+    api::create_router(brain.clone(), user_config.clone())
         .merge(web::routes())
-        .with_state((brain, session_cache, user_config))
+        .with_state((brain, user_config))
 }
 
 pub fn init_logging() {

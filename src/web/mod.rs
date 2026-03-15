@@ -7,9 +7,9 @@ use axum::{
     response::Html,
 };
 use std::sync::Arc;
-use crate::{Brain, cache::SessionCache, config_file::UserConfig};
+use crate::{Brain, config_file::UserConfig};
 
-pub fn routes() -> Router<(Arc<Brain>, Arc<SessionCache>, Arc<tokio::sync::RwLock<UserConfig>>)> {
+pub fn routes() -> Router<(Arc<Brain>, Arc<tokio::sync::RwLock<UserConfig>>)> {
     Router::new()
         .route("/", get(dashboard))
         .route("/memories", get(memories_page))
@@ -547,9 +547,9 @@ async function searchContext() {{
             html += '<div class="item-card" style="border-left:3px solid ' + importanceColor + '">';
             html += '<div class="item-meta">';
             html += '<span class="badge" style="background:' + importanceColor + ';color:#000">' + m.importance.toFixed(2) + '</span>';
-            html += '<span class="badge">' + m.memory_type + '</span>';
-            html += '<span class="badge">' + m.category + '</span>';
-            if (m.embedding_model) html += '<span class="badge">📎 ' + m.embedding_model + '</span>';
+            html += '<span class="badge">' + escapeHtml(m.memory_type || '') + '</span>';
+            html += '<span class="badge">' + escapeHtml(m.category || '') + '</span>';
+            if (m.embedding_model) html += '<span class="badge">📎 ' + escapeHtml(m.embedding_model) + '</span>';
             html += '</div>';
             html += '<div class="item-content" style="margin-top:0.5rem">' + escapeHtml(m.content) + '</div>';
             html += '</div>';
@@ -605,8 +605,8 @@ async function runSearch() {{
             html += '<div class="item-card" style="border-left:3px solid ' + importanceColor + '">';
             html += '<div class="item-meta">';
             html += '<span class="badge" style="background:' + importanceColor + ';color:#000">' + m.importance.toFixed(2) + '</span>';
-            html += '<span class="badge">' + m.memory_type + '</span>';
-            html += '<span class="badge">' + m.category + '</span>';
+            html += '<span class="badge">' + escapeHtml(m.memory_type || '') + '</span>';
+            html += '<span class="badge">' + escapeHtml(m.category || '') + '</span>';
             html += '<span style="float:right">' + new Date(m.created_at).toLocaleDateString() + '</span>';
             html += '</div>';
             html += '<div class="item-content" style="margin-top:0.5rem">' + escapeHtml(m.content) + '</div>';

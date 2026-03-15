@@ -130,6 +130,12 @@ pub fn sync_to_env(config: &UserConfig) -> Result<()> {
                 modified = true;
                 updated_keys.insert("MIN_IMPORTANCE_THRESHOLD");
             }
+        } else if line.starts_with("CHETNA_API_KEY=") {
+            if let Some(key) = &config.api_key {
+                new_content.push_str(&format!("CHETNA_API_KEY={}\n", key));
+                modified = true;
+                updated_keys.insert("CHETNA_API_KEY");
+            }
         }
 
         if !modified {
@@ -177,6 +183,11 @@ pub fn sync_to_env(config: &UserConfig) -> Result<()> {
     if let Some(threshold) = config.min_importance_threshold {
         if !updated_keys.contains("MIN_IMPORTANCE_THRESHOLD") {
             new_content.push_str(&format!("MIN_IMPORTANCE_THRESHOLD={}\n", threshold));
+        }
+    }
+    if let Some(key) = &config.api_key {
+        if !updated_keys.contains("CHETNA_API_KEY") {
+            new_content.push_str(&format!("CHETNA_API_KEY={}\n", key));
         }
     }
 

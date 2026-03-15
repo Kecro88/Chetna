@@ -6,6 +6,7 @@ use anyhow::Result;
 use chetna::{config::Config, init_logging, AppState, create_router, scheduler::Scheduler};
 use std::net::SocketAddr;
 use tokio::net::TcpListener;
+use tokio::signal;
 use tracing::info;
 
 #[tokio::main]
@@ -24,13 +25,15 @@ async fn main() -> Result<()> {
     let state = AppState::new(config.clone())?;
 
     // Start background scheduler if consolidation is enabled
-    if config.consolidation_interval_hours > 0 {
+    let scheduler = if config.consolidation_interval_hours > 0 {
         let scheduler = Scheduler::new(state.brain.clone(), state.user_config.clone());
         scheduler.start().await;
         info!("   Scheduler: enabled (every {} hours)", config.consolidation_interval_hours);
+        Some(scheduler)
     } else {
         info!("   Scheduler: disabled");
-    }
+        None
+    };
 
     // Build router
     let app = create_router(state);
@@ -42,8 +45,31 @@ async fn main() -> Result<()> {
     info!("🌐 Server running at http://{}", addr);
     info!("📖 API docs: http://{}/docs", addr);
     info!("🎨 Dashboard: http://{}/", addr);
+    info!("📡 MCP endpoint: http://{}/mcp", addr);
+    info!("Press Ctrl+C to shutdown gracefully");
 
-    axum::serve(listener, app).await?;
+    // Start server in background task
+    let _server_handle = tokio::spawn(async {
+        if let Err(e) = axum::serve(listener, app).await {
+            tracing::error!("Server error: {}", e);
+        }
+    });
 
+    // Graceful shutdown handling
+    let shutdown = async {
+        let _ = signal::ctrl_c().await;
+        info!("👋 Shutdown signal received");
+    };
+
+    shutdown.await;
+    info!("🛑 Stopping server...");
+
+    // Stop scheduler if running
+    if let Some(scheduler) = scheduler {
+        info!("🛑 Stopping scheduler...");
+        scheduler.stop().await;
+    }
+
+    info!("✅ Chetna shutdown complete");
     Ok(())
 }

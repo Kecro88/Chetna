@@ -4,9 +4,7 @@
 
 ## Project Overview
 
-A hyper-fast, standalone memory system written in Rust designed for proto-AGI agents. Combines:
-- Wolverine's intelligent memory management (importance, emotional tones, REM consolidation, skills, procedures)
-- Engram's battle-tested architecture (sessions, timeline, MCP server)
+A hyper-fast, standalone memory system written in Rust designed for AI agents.
 
 ## Technology Stack
 
@@ -22,32 +20,28 @@ A hyper-fast, standalone memory system written in Rust designed for proto-AGI ag
 chetna/
 ├── Cargo.toml              # Rust dependencies
 ├── src/
-│   ├── main.rs           # Entry point
-│   ├── lib.rs            # Library root
-│   ├── config.rs         # Configuration + model registry
-│   ├── cache/
-│   │   └── mod.rs       # Session LRU cache
+│   ├── main.rs             # Entry point
+│   ├── lib.rs              # Library root
+│   ├── config.rs           # Configuration
 │   ├── db/
-│   │   ├── mod.rs       # Database schema
-│   │   ├── brain.rs     # Core memory operations
-│   │   ├── embedding.rs # Multi-provider embeddings
-│   │   ├── search.rs    # FTS5 search
+│   │   ├── mod.rs          # Database schema
+│   │   ├── brain.rs        # Core memory operations
+│   │   ├── embedding.rs    # Multi-provider embeddings
 │   │   └── relationships.rs # Memory relationships
 │   ├── api/
-│   │   ├── mod.rs       # Router
-│   │   ├── memory.rs    # Memory endpoints
-│   │   ├── session.rs   # Session endpoints
-│   │   ├── skill.rs     # Skill endpoints
-│   │   ├── procedure.rs # Procedure endpoints
-│   │   ├── stats.rs     # Statistics
-│   │   └── config_api.rs # Model selection
-│   ├── consolidate/
-│   │   └── mod.rs       # REM consolidation
+│   │   ├── mod.rs          # Router
+│   │   ├── memory.rs       # Memory endpoints
+│   │   ├── session.rs      # Session endpoints
+│   │   ├── stats.rs        # Statistics
+│   │   └── config_api.rs   # Model selection
 │   ├── mcp/
-│   │   └── mod.rs       # MCP server
-│   ├── multimodal/
-│   │   └── mod.rs       # Multi-modal support
+│   │   └── mod.rs          # MCP server
 │   └── web/
+│       └── mod.rs          # Web dashboard
+├── install.sh              # Setup script
+├── docker-compose.yml      # Docker deployment
+└── docs/                   # Documentation
+```
 │       └── mod.rs       # Web dashboard
 ├── data/                  # Database storage
 └── .env                   # Configuration

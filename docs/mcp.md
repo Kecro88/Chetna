@@ -307,85 +307,15 @@ End a session.
 
 ---
 
-### Skill Tools
+### Skill Tools [DEPRECATED]
 
-#### skill_list
-
-List all skills.
-
-**Parameters:** None
-
-**Example:**
-```json
-{
-  "method": "skill_list",
-  "params": {}
-}
-```
+> ⚠️ Removed in v0.2.0 - Skills system was not implemented
 
 ---
 
-#### skill_create
+### Procedure Tools [DEPRECATED]
 
-Create a new skill.
-
-**Parameters:**
-
-| Param | Type | Required | Description |
-|-------|------|----------|-------------|
-| `name` | string | Yes | Skill name |
-| `description` | string | No | Description |
-| `code` | string | Yes | Skill code |
-| `language` | string | No | Language (default: text) |
-
-**Example:**
-```json
-{
-  "method": "skill_create",
-  "params": {
-    "name": "greet_user",
-    "description": "Greets the user by name",
-    "code": "def greet(name): return f'Hello, {name}!'",
-    "language": "python"
-  }
-}
-```
-
----
-
-#### skill_execute
-
-Execute a skill by name.
-
-**Parameters:**
-
-| Param | Type | Required | Description |
-|-------|------|----------|-------------|
-| `name` | string | Yes | Skill name |
-| `parameters` | object | No | Skill parameters |
-
-**Example:**
-```json
-{
-  "method": "skill_execute",
-  "params": {
-    "name": "greet_user",
-    "parameters": {
-      "name": "Vineet"
-    }
-  }
-}
-```
-
----
-
-### Procedure Tools
-
-#### procedure_list
-
-List all procedures.
-
-**Parameters:** None
+> ⚠️ Removed in v0.2.0 - Procedures system was not implemented
 
 ---
 
@@ -411,8 +341,6 @@ Get memory system statistics.
   "result": {
     "total_memories": 100,
     "total_sessions": 5,
-    "total_skills": 3,
-    "total_procedures": 2,
     "avg_importance": 0.72
   }
 }

@@ -5,9 +5,9 @@ use axum::{
 };
 use std::sync::Arc;
 use serde::{Deserialize, Serialize};
-use crate::{Brain, cache::SessionCache, config_file::UserConfig};
+use crate::{Brain, config_file::UserConfig};
 
-pub fn router(_brain: Arc<Brain>) -> Router<(Arc<Brain>, Arc<SessionCache>, Arc<tokio::sync::RwLock<UserConfig>>)> {
+pub fn router(_brain: Arc<Brain>) -> Router<(Arc<Brain>, Arc<tokio::sync::RwLock<UserConfig>>)> {
     Router::new()
         .route("/", get(list_procedures).post(create_procedure))
         .route("/:id", get(get_procedure).delete(delete_procedure))
@@ -36,7 +36,7 @@ pub struct ExecuteProcedureRequest {
     pub parameters: serde_json::Value,
 }
 
-async fn list_procedures(State((brain, _, _)): State<(Arc<Brain>, Arc<SessionCache>, Arc<tokio::sync::RwLock<UserConfig>>)>) -> Json<Vec<ProcedureResponse>> {
+async fn list_procedures(State((brain, _)): State<(Arc<Brain>, Arc<tokio::sync::RwLock<UserConfig>>)>) -> Json<Vec<ProcedureResponse>> {
     let procedures = brain.list_procedures().await.unwrap_or_default();
     Json(procedures.into_iter().map(|p| ProcedureResponse {
         id: p.id,
@@ -48,7 +48,7 @@ async fn list_procedures(State((brain, _, _)): State<(Arc<Brain>, Arc<SessionCac
 }
 
 async fn get_procedure(
-    State((brain, _, _)): State<(Arc<Brain>, Arc<SessionCache>, Arc<tokio::sync::RwLock<UserConfig>>)>,
+    State((brain, _)): State<(Arc<Brain>, Arc<tokio::sync::RwLock<UserConfig>>)>,
     axum::extract::Path(id): axum::extract::Path<String>,
 ) -> Result<Json<ProcedureResponse>, String> {
     let procedure = brain.get_procedure(&id).await.map_err(|e| e.to_string())?;
@@ -62,7 +62,7 @@ async fn get_procedure(
 }
 
 async fn create_procedure(
-    State((brain, _, _)): State<(Arc<Brain>, Arc<SessionCache>, Arc<tokio::sync::RwLock<UserConfig>>)>,
+    State((brain, _)): State<(Arc<Brain>, Arc<tokio::sync::RwLock<UserConfig>>)>,
     Json(req): Json<CreateProcedureRequest>,
 ) -> Result<Json<ProcedureResponse>, String> {
     let id = brain.create_procedure(&req.name, &req.description, &req.steps)
@@ -79,7 +79,7 @@ async fn create_procedure(
 }
 
 async fn delete_procedure(
-    State((brain, _, _)): State<(Arc<Brain>, Arc<SessionCache>, Arc<tokio::sync::RwLock<UserConfig>>)>,
+    State((brain, _)): State<(Arc<Brain>, Arc<tokio::sync::RwLock<UserConfig>>)>,
     axum::extract::Path(id): axum::extract::Path<String>,
 ) -> Result<Json<()>, String> {
     brain.delete_procedure(&id).await.map_err(|e| e.to_string())?;
@@ -87,7 +87,7 @@ async fn delete_procedure(
 }
 
 async fn execute_procedure(
-    State((brain, _, _)): State<(Arc<Brain>, Arc<SessionCache>, Arc<tokio::sync::RwLock<UserConfig>>)>,
+    State((brain, _)): State<(Arc<Brain>, Arc<tokio::sync::RwLock<UserConfig>>)>,
     axum::extract::Path(id): axum::extract::Path<String>,
     Json(req): Json<ExecuteProcedureRequest>,
 ) -> Result<Json<serde_json::Value>, String> {

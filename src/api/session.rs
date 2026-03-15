@@ -5,9 +5,9 @@ use axum::{
 };
 use std::sync::Arc;
 use serde::{Deserialize, Serialize};
-use crate::{Brain, cache::SessionCache, config_file::UserConfig};
+use crate::{Brain, config_file::UserConfig};
 
-pub fn router(_brain: Arc<Brain>) -> Router<(Arc<Brain>, Arc<SessionCache>, Arc<tokio::sync::RwLock<UserConfig>>)> {
+pub fn router(_brain: Arc<Brain>) -> Router<(Arc<Brain>, Arc<tokio::sync::RwLock<UserConfig>>)> {
     Router::new()
         .route("/", get(list_sessions).post(create_session))
         .route("/:id", get(get_session).delete(delete_session))
@@ -30,7 +30,7 @@ pub struct SessionResponse {
     pub ended_at: Option<String>,
 }
 
-async fn list_sessions(State((brain, _, _)): State<(Arc<Brain>, Arc<SessionCache>, Arc<tokio::sync::RwLock<UserConfig>>)>) -> Json<Vec<SessionResponse>> {
+async fn list_sessions(State((brain, _)): State<(Arc<Brain>, Arc<tokio::sync::RwLock<UserConfig>>)>) -> Json<Vec<SessionResponse>> {
     let sessions = brain.list_sessions(50).await.unwrap_or_default();
     Json(sessions.into_iter().map(|s| SessionResponse {
         id: s.id,
@@ -42,7 +42,7 @@ async fn list_sessions(State((brain, _, _)): State<(Arc<Brain>, Arc<SessionCache
 }
 
 async fn get_session(
-    State((brain, _, _)): State<(Arc<Brain>, Arc<SessionCache>, Arc<tokio::sync::RwLock<UserConfig>>)>,
+    State((brain, _)): State<(Arc<Brain>, Arc<tokio::sync::RwLock<UserConfig>>)>,
     axum::extract::Path(id): axum::extract::Path<String>,
 ) -> Result<Json<SessionResponse>, String> {
     let session = brain.get_session(&id).await.map_err(|e| e.to_string())?;
@@ -56,7 +56,7 @@ async fn get_session(
 }
 
 async fn create_session(
-    State((brain, _, _)): State<(Arc<Brain>, Arc<SessionCache>, Arc<tokio::sync::RwLock<UserConfig>>)>,
+    State((brain, _)): State<(Arc<Brain>, Arc<tokio::sync::RwLock<UserConfig>>)>,
     Json(req): Json<CreateSessionRequest>,
 ) -> Result<Json<SessionResponse>, String> {
     let id = brain.create_session(&req.name, req.agent_id.as_deref())
@@ -73,7 +73,7 @@ async fn create_session(
 }
 
 async fn end_session(
-    State((brain, _, _)): State<(Arc<Brain>, Arc<SessionCache>, Arc<tokio::sync::RwLock<UserConfig>>)>,
+    State((brain, _)): State<(Arc<Brain>, Arc<tokio::sync::RwLock<UserConfig>>)>,
     axum::extract::Path(id): axum::extract::Path<String>,
 ) -> Result<Json<serde_json::Value>, String> {
     brain.end_session(&id).await.map_err(|e| e.to_string())?;
@@ -85,7 +85,7 @@ async fn end_session(
 }
 
 async fn delete_session(
-    State((brain, _, _)): State<(Arc<Brain>, Arc<SessionCache>, Arc<tokio::sync::RwLock<UserConfig>>)>,
+    State((brain, _)): State<(Arc<Brain>, Arc<tokio::sync::RwLock<UserConfig>>)>,
     axum::extract::Path(id): axum::extract::Path<String>,
 ) -> Result<Json<serde_json::Value>, String> {
     brain.delete_session(&id).await.map_err(|e| e.to_string())?;

@@ -7,17 +7,17 @@ pub mod auth;
 use axum::{extract::State, Router, routing::{get, post}, Json};
 use serde::Deserialize;
 use std::sync::Arc;
-use crate::{Brain, cache::SessionCache, config, config_file::UserConfig};
+use crate::{Brain, config, config_file::UserConfig};
 use crate::api::auth::api_key_auth;
 
 pub fn create_router(
     brain: Arc<Brain>,
-    session_cache: Arc<SessionCache>,
     user_config: Arc<tokio::sync::RwLock<UserConfig>>,
-) -> Router<(Arc<Brain>, Arc<SessionCache>, Arc<tokio::sync::RwLock<UserConfig>>)> {
-    let state = (brain.clone(), session_cache.clone(), user_config.clone());
-    
-    let api_router = Router::new()
+) -> Router<(Arc<Brain>, Arc<tokio::sync::RwLock<UserConfig>>)> {
+    let state = (brain.clone(), user_config.clone());
+
+    Router::new()
+        .route("/health", get(health))
         .nest("/api/memory", memory::router(brain.clone()))
         .nest("/api/session", session::router(brain.clone()))
         .nest("/api/stats", stats::router(brain.clone()))
@@ -37,19 +37,15 @@ pub fn create_router(
         .route("/api/capabilities", get(capabilities))
         .route("/api/config/user", get(get_user_config).post(set_user_config))
         .route("/mcp", get(mcp_list_tools).post(mcp_handle))
-        .layer(axum::middleware::from_fn_with_state(user_config.clone(), api_key_auth));
-
-    Router::new()
-        .route("/health", get(health))
-        .merge(api_router)
+        .layer(axum::middleware::from_fn_with_state(user_config.clone(), api_key_auth))
         .with_state(state)
 }
 
-async fn health(State(_): State<(Arc<Brain>, Arc<SessionCache>, Arc<tokio::sync::RwLock<UserConfig>>)> ) -> &'static str {
+async fn health(State(_): State<(Arc<Brain>, Arc<tokio::sync::RwLock<UserConfig>>)> ) -> &'static str {
     "OK"
 }
 
-async fn list_models(State(_): State<(Arc<Brain>, Arc<SessionCache>, Arc<tokio::sync::RwLock<UserConfig>>)> ) -> axum::Json<serde_json::Value> {
+async fn list_models(State(_): State<(Arc<Brain>, Arc<tokio::sync::RwLock<UserConfig>>)> ) -> axum::Json<serde_json::Value> {
     let embedding_models = config::available_embedding_models();
     let llm_models = config::available_llm_models();
 
@@ -59,30 +55,23 @@ async fn list_models(State(_): State<(Arc<Brain>, Arc<SessionCache>, Arc<tokio::
     }))
 }
 
-async fn cache_stats(
-    State((_brain, cache, _)): State<(Arc<Brain>, Arc<SessionCache>, Arc<tokio::sync::RwLock<UserConfig>>)>,
-) -> axum::Json<serde_json::Value> {
-    let stats = cache.stats().await;
+async fn cache_stats() -> axum::Json<serde_json::Value> {
+    // Session cache removed - was unused dead code
     axum::Json(serde_json::json!({
-        "hits": stats.hits,
-        "misses": stats.misses,
-        "hit_rate": stats.hit_rate,
-        "entries": stats.entries,
-        "capacity": stats.capacity,
+        "status": "disabled",
+        "note": "Session cache was removed as it was never utilized"
     }))
 }
 
-async fn clear_cache(
-    State((_brain, cache, _)): State<(Arc<Brain>, Arc<SessionCache>, Arc<tokio::sync::RwLock<UserConfig>>)>,
-) -> axum::Json<serde_json::Value> {
-    cache.clear().await;
+async fn clear_cache() -> axum::Json<serde_json::Value> {
     axum::Json(serde_json::json!({
-        "status": "cleared"
+        "status": "cleared",
+        "note": "Cache is disabled"
     }))
 }
 
 async fn mcp_list_tools(
-    State((brain, _cache, _)): State<(Arc<Brain>, Arc<SessionCache>, Arc<tokio::sync::RwLock<UserConfig>>)>,
+    State((brain, _)): State<(Arc<Brain>, Arc<tokio::sync::RwLock<UserConfig>>)>,
 ) -> axum::Json<serde_json::Value> {
     let mcp = crate::mcp::McpServer::new_with_brain(brain);
     axum::Json(serde_json::json!({
@@ -91,7 +80,7 @@ async fn mcp_list_tools(
 }
 
 async fn mcp_handle(
-    State((brain, _cache, _)): State<(Arc<Brain>, Arc<SessionCache>, Arc<tokio::sync::RwLock<UserConfig>>)>,
+    State((brain, _)): State<(Arc<Brain>, Arc<tokio::sync::RwLock<UserConfig>>)>,
     axum::Json(req): axum::Json<crate::mcp::McpRequest>,
 ) -> axum::Json<crate::mcp::McpResponse> {
     let mcp = crate::mcp::McpServer::new_with_brain(brain);
@@ -100,18 +89,16 @@ async fn mcp_handle(
 }
 
 async fn connection_status(
-    State((brain, _cache, user_config)): State<(Arc<Brain>, Arc<SessionCache>, Arc<tokio::sync::RwLock<UserConfig>>)>,
+    State((brain, user_config)): State<(Arc<Brain>, Arc<tokio::sync::RwLock<UserConfig>>)>,
 ) -> axum::Json<serde_json::Value> {
     let has_embedder = brain.has_embedder();
     let config_guard = user_config.read().await;
 
-    // Try to get models from Ollama if embedder is configured
     let mut embedding_connected = false;
     let mut embedding_model_name = String::from("Not configured");
     let mut available_models: Vec<String> = Vec::new();
     let mut model_installed = false;
 
-    // Use user_config for base_url and model
     let base_url = config_guard.embedding_base_url.clone().unwrap_or_else(|| "http://localhost:11434".to_string());
     let model = config_guard.embedding_model.clone().unwrap_or_else(|| "nomic-embed-text".to_string());
 
@@ -125,7 +112,6 @@ async fn connection_status(
                         for model_entry in models {
                             if let Some(name) = model_entry.get("name").and_then(|n| n.as_str()) {
                                 available_models.push(name.to_string());
-
                                 if name == model {
                                     model_installed = true;
                                 }
@@ -143,7 +129,6 @@ async fn connection_status(
         }
     }
 
-    
     let mut llm_connected = false;
     let mut llm_model_name = String::from("Not configured");
 
@@ -181,7 +166,7 @@ async fn connection_status(
 }
 
 async fn capabilities(
-    State((brain, _cache, user_config)): State<(Arc<Brain>, Arc<SessionCache>, Arc<tokio::sync::RwLock<UserConfig>>)>,
+    State((brain, user_config)): State<(Arc<Brain>, Arc<tokio::sync::RwLock<UserConfig>>)>,
 ) -> axum::Json<serde_json::Value> {
     let has_embedder = brain.has_embedder();
     let config_guard = user_config.read().await;
@@ -210,8 +195,6 @@ async fn capabilities(
     } else {
         false
     };
-    
-    let _config_guard = user_config.read().await;
     
     axum::Json(serde_json::json!({
         "version": "0.1.0",
@@ -250,7 +233,7 @@ async fn capabilities(
 }
 
 async fn get_user_config(
-    State((_brain, _cache, user_config)): State<(Arc<Brain>, Arc<SessionCache>, Arc<tokio::sync::RwLock<UserConfig>>)>,
+    State((_, user_config)): State<(Arc<Brain>, Arc<tokio::sync::RwLock<UserConfig>>)>,
 ) -> axum::Json<serde_json::Value> {
     let config = user_config.read().await;
     axum::Json(serde_json::json!({
@@ -266,7 +249,7 @@ async fn get_user_config(
 }
 
 async fn set_user_config(
-    State((_brain, _cache, user_config)): State<(Arc<Brain>, Arc<SessionCache>, Arc<tokio::sync::RwLock<UserConfig>>)>,
+    State((_, user_config)): State<(Arc<Brain>, Arc<tokio::sync::RwLock<UserConfig>>)>,
     Json(req): Json<serde_json::Value>,
 ) -> axum::Json<serde_json::Value> {
     let mut config = user_config.write().await;
@@ -315,7 +298,7 @@ async fn set_user_config(
 }
 
 async fn set_embedding_handler(
-    State((_brain, _cache, user_config)): State<(Arc<Brain>, Arc<SessionCache>, Arc<tokio::sync::RwLock<UserConfig>>)>,
+    State((_, user_config)): State<(Arc<Brain>, Arc<tokio::sync::RwLock<UserConfig>>)>,
     Json(req): Json<serde_json::Value>,
 ) -> axum::Json<serde_json::Value> {
     let model = req.get("model").and_then(|m| m.as_str()).unwrap_or("");
@@ -575,7 +558,7 @@ async fn test_llm_connection(
 }
 
 async fn set_llm_handler(
-    State((_brain, _cache, user_config)): State<(Arc<Brain>, Arc<SessionCache>, Arc<tokio::sync::RwLock<UserConfig>>)>,
+    State((_, user_config)): State<(Arc<Brain>, Arc<tokio::sync::RwLock<UserConfig>>)>,
     Json(req): Json<serde_json::Value>,
 ) -> axum::Json<serde_json::Value> {
     let model = req.get("model").and_then(|m| m.as_str()).unwrap_or("");
@@ -614,7 +597,7 @@ async fn set_llm_handler(
 }
 
 async fn set_consolidation_settings(
-    State((_brain, _cache, user_config)): State<(Arc<Brain>, Arc<SessionCache>, Arc<tokio::sync::RwLock<UserConfig>>)>,
+    State((_, user_config)): State<(Arc<Brain>, Arc<tokio::sync::RwLock<UserConfig>>)>,
     Json(req): Json<serde_json::Value>,
 ) -> axum::Json<serde_json::Value> {
     let interval = req.get("interval_hours").and_then(|i| i.as_i64()).unwrap_or(6);
@@ -654,7 +637,7 @@ async fn set_consolidation_settings(
 }
 
 async fn consolidation_status(
-    State((_brain, _cache, user_config)): State<(Arc<Brain>, Arc<SessionCache>, Arc<tokio::sync::RwLock<UserConfig>>)>,
+    State((_, user_config)): State<(Arc<Brain>, Arc<tokio::sync::RwLock<UserConfig>>)>,
 ) -> axum::Json<serde_json::Value> {
     let config = user_config.read().await;
     axum::Json(serde_json::json!({
@@ -669,7 +652,7 @@ async fn consolidation_status(
 }
 
 async fn manual_consolidate(
-    State((brain, _cache, _)): State<(Arc<Brain>, Arc<SessionCache>, Arc<tokio::sync::RwLock<UserConfig>>)>,
+    State((brain, _)): State<(Arc<Brain>, Arc<tokio::sync::RwLock<UserConfig>>)>,
     Json(req): Json<serde_json::Value>,
 ) -> axum::Json<serde_json::Value> {
     let limit = req.get("limit").and_then(|l| l.as_i64()).unwrap_or(100);
@@ -695,7 +678,7 @@ struct SynthesizeRequest {
 }
 
 async fn synthesize_memories(
-    State((brain, _cache, _)): State<(Arc<Brain>, Arc<SessionCache>, Arc<tokio::sync::RwLock<UserConfig>>)>,
+    State((brain, _)): State<(Arc<Brain>, Arc<tokio::sync::RwLock<UserConfig>>)>,
     Json(req): Json<SynthesizeRequest>,
 ) -> axum::Json<serde_json::Value> {
     let limit = req.limit.unwrap_or(10);
@@ -721,7 +704,7 @@ async fn synthesize_memories(
 }
 
 async fn run_decay(
-    State((brain, _cache, _)): State<(Arc<Brain>, Arc<SessionCache>, Arc<tokio::sync::RwLock<UserConfig>>)>,
+    State((brain, _)): State<(Arc<Brain>, Arc<tokio::sync::RwLock<UserConfig>>)>,
 ) -> axum::Json<serde_json::Value> {
     match brain.apply_decay_formula().await {
         Ok(count) => axum::Json(serde_json::json!({
@@ -737,7 +720,7 @@ async fn run_decay(
 }
 
 async fn flush_low_importance(
-    State((brain, _cache, _)): State<(Arc<Brain>, Arc<SessionCache>, Arc<tokio::sync::RwLock<UserConfig>>)>,
+    State((brain, _)): State<(Arc<Brain>, Arc<tokio::sync::RwLock<UserConfig>>)>,
     Json(req): Json<serde_json::Value>,
 ) -> axum::Json<serde_json::Value> {
     let threshold = req.get("threshold").and_then(|t| t.as_f64()).unwrap_or(0.1);

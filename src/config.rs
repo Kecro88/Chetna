@@ -32,7 +32,6 @@ pub struct Config {
     pub lancedb_path: Option<String>,
 
     // Cache
-    pub session_cache_size: usize,
 
     // Consolidation & Memory Management
     pub consolidation_interval_hours: i32, // 0 = disabled
@@ -201,12 +200,6 @@ impl Config {
             .unwrap_or(false);
         let lancedb_path = env::var("LANCEDB_PATH").ok();
 
-        // Cache
-        let session_cache_size: usize = env::var("SESSION_CACHE_SIZE")
-            .unwrap_or_else(|_| "100".to_string())
-            .parse()
-            .unwrap_or(100);
-
         // Consolidation settings
         let consolidation_interval_hours: i32 = env::var("CONSOLIDATION_INTERVAL")
             .unwrap_or_else(|_| "6".to_string())
@@ -250,7 +243,6 @@ impl Config {
             llm_base_url,
             use_lancedb,
             lancedb_path,
-            session_cache_size,
             consolidation_interval_hours,
             auto_decay_enabled,
             auto_flush_enabled,
@@ -322,7 +314,6 @@ impl Default for Config {
             llm_base_url: None,
             use_lancedb: false,
             lancedb_path: None,
-            session_cache_size: 100,
             consolidation_interval_hours: 6,
             auto_decay_enabled: true,
             auto_flush_enabled: true,

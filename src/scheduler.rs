@@ -45,7 +45,9 @@ impl Scheduler {
         }
 
         tokio::spawn(async move {
-            let mut consolidation_interval_hours: i64 = 6;
+            let user_cfg = user_config.read().await;
+            let mut consolidation_interval_hours: i64 = user_cfg.consolidation_interval_hours.unwrap_or(6) as i64;
+            drop(user_cfg);
 
             info!("📅 Scheduler started with interval: {} hours", consolidation_interval_hours);
 
@@ -124,6 +126,11 @@ impl Scheduler {
                     }
                 }
             }
+
+            // Reset running flag on exit so scheduler can be restarted
+            let mut is_running = running.lock().await;
+            *is_running = false;
+            drop(is_running);
 
             info!("📅 Scheduler stopped");
         });
