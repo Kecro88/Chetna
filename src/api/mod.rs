@@ -684,18 +684,23 @@ async fn synthesize_memories(
     let limit = req.limit.unwrap_or(10);
     
     match brain.synthesize_memories(req.topic.as_deref(), limit).await {
-        Ok(result) => axum::Json(serde_json::json!({
-            "success": true,
-            "fragments_analyzed": result.fragments_analyzed,
-            "syntheses_created": result.syntheses_created,
-            "syntheses": result.syntheses,
-            "warnings": result.warnings,
-            "message": if result.syntheses_created > 0 {
-                format!("Created {} synthesis from {} fragments", result.syntheses_created, result.fragments_analyzed)
-            } else {
-                result.warnings.first().cloned().unwrap_or_else(|| "No synthesis created".to_string())
-            }
-        })),
+        Ok(result) => {
+            let has_error = result.warnings.iter().any(|w| 
+                w.contains("failed") || w.contains("error") || w.contains("not configured")
+            );
+            axum::Json(serde_json::json!({
+                "success": result.syntheses_created > 0 && !has_error,
+                "fragments_analyzed": result.fragments_analyzed,
+                "syntheses_created": result.syntheses_created,
+                "syntheses": result.syntheses,
+                "warnings": result.warnings,
+                "message": if result.syntheses_created > 0 {
+                    format!("Created {} synthesis from {} fragments", result.syntheses_created, result.fragments_analyzed)
+                } else {
+                    result.warnings.first().cloned().unwrap_or_else(|| "No synthesis created".to_string())
+                }
+            }))
+        },
         Err(e) => axum::Json(serde_json::json!({
             "success": false,
             "message": format!("Error: {}", e)
