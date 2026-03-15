@@ -1361,6 +1361,69 @@ impl Brain {
         }).await??)
     }
 
+    pub async fn update_memory(&self, id: &str, content: Option<&str>, importance: Option<f32>, memory_type: Option<&str>, category: Option<&str>, tags: Option<Vec<String>>) -> Result<()> {
+        let conn = self.conn.clone();
+        let id = id.to_string();
+        let now = chrono::Utc::now().to_rfc3339();
+
+        let content_owned = content.map(|s| s.to_string());
+        let memory_type_owned = memory_type.map(|s| s.to_string());
+        let category_owned = category.map(|s| s.to_string());
+        let tags_owned = tags.map(|t| serde_json::to_string(&t).unwrap_or_else(|_| "[]".to_string()));
+
+        Ok(tokio::task::spawn_blocking(move || {
+            let conn = conn.blocking_lock();
+
+            let mut updates = vec!["updated_at = ?1".to_string()];
+            let mut param_idx = 2;
+
+            if content_owned.is_some() {
+                updates.push(format!("content = ?{}", param_idx));
+                param_idx += 1;
+            }
+            if importance.is_some() {
+                updates.push(format!("importance = ?{}", param_idx));
+                param_idx += 1;
+            }
+            if memory_type_owned.is_some() {
+                updates.push(format!("memory_type = ?{}", param_idx));
+                param_idx += 1;
+            }
+            if category_owned.is_some() {
+                updates.push(format!("category = ?{}", param_idx));
+                param_idx += 1;
+            }
+            if tags_owned.is_some() {
+                updates.push(format!("tags = ?{}", param_idx));
+            }
+
+            let sql = format!("UPDATE memories SET {} WHERE id = ?{}", updates.join(", "), param_idx);
+
+            let mut params: Vec<Box<dyn rusqlite::ToSql>> = vec![Box::new(now)];
+
+            if let Some(c) = content_owned {
+                params.push(Box::new(c));
+            }
+            if let Some(i) = importance {
+                params.push(Box::new(i));
+            }
+            if let Some(t) = memory_type_owned {
+                params.push(Box::new(t));
+            }
+            if let Some(c) = category_owned {
+                params.push(Box::new(c));
+            }
+            if let Some(t) = tags_owned {
+                params.push(Box::new(t));
+            }
+            params.push(Box::new(id));
+
+            let params_ref: Vec<&dyn rusqlite::ToSql> = params.iter().map(|p| p.as_ref()).collect();
+            conn.execute(&sql, params_ref.as_slice())?;
+            Ok::<_, rusqlite::Error>(())
+        }).await??)
+    }
+
     pub async fn mark_memory_consolidated(&self, id: &str) -> Result<()> {
         let conn = self.conn.clone();
         let id = id.to_string();

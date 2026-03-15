@@ -137,6 +137,87 @@ impl McpServer {
             }),
         });
 
+        tools.insert("memory_batch_create".to_string(), McpTool {
+            name: "memory_batch_create".to_string(),
+            description: "Create multiple memories at once for efficiency".to_string(),
+            input_schema: serde_json::json!({
+                "type": "object",
+                "properties": {
+                    "memories": {
+                        "type": "array",
+                        "items": {
+                            "type": "object",
+                            "properties": {
+                                "content": {"type": "string"},
+                                "importance": {"type": "number", "default": 0.5},
+                                "memory_type": {"type": "string", "default": "fact"},
+                                "category": {"type": "string", "default": "fact"},
+                                "tags": {"type": "array", "items": {"type": "string"}, "default": []},
+                                "valence": {"type": "number", "default": 0.0},
+                                "arousal": {"type": "number", "default": 0.0}
+                            },
+                            "required": ["content"]
+                        }
+                    }
+                },
+                "required": ["memories"]
+            }),
+        });
+
+        tools.insert("memory_update".to_string(), McpTool {
+            name: "memory_update".to_string(),
+            description: "Update an existing memory".to_string(),
+            input_schema: serde_json::json!({
+                "type": "object",
+                "properties": {
+                    "id": {"type": "string"},
+                    "content": {"type": "string"},
+                    "importance": {"type": "number"},
+                    "memory_type": {"type": "string"},
+                    "category": {"type": "string"},
+                    "tags": {"type": "array", "items": {"type": "string"}}
+                },
+                "required": ["id"]
+            }),
+        });
+
+        tools.insert("memory_pin".to_string(), McpTool {
+            name: "memory_pin".to_string(),
+            description: "Pin a memory to prevent auto-deletion".to_string(),
+            input_schema: serde_json::json!({
+                "type": "object",
+                "properties": {
+                    "id": {"type": "string"}
+                },
+                "required": ["id"]
+            }),
+        });
+
+        tools.insert("memory_unpin".to_string(), McpTool {
+            name: "memory_unpin".to_string(),
+            description: "Unpin a memory".to_string(),
+            input_schema: serde_json::json!({
+                "type": "object",
+                "properties": {
+                    "id": {"type": "string"}
+                },
+                "required": ["id"]
+            }),
+        });
+
+        tools.insert("memory_set_category".to_string(), McpTool {
+            name: "memory_set_category".to_string(),
+            description: "Set the category of a memory".to_string(),
+            input_schema: serde_json::json!({
+                "type": "object",
+                "properties": {
+                    "id": {"type": "string"},
+                    "category": {"type": "string"}
+                },
+                "required": ["id", "category"]
+            }),
+        });
+
         tools.insert("session_create".to_string(), McpTool {
             name: "session_create".to_string(),
             description: "Create a new session".to_string(),
@@ -422,6 +503,104 @@ impl McpServer {
 
                 match brain.build_context(query, max_tokens, min_importance).await {
                     Ok(ctx) => ctx,
+                    Err(e) => return McpResponse { result: None, error: Some(e.to_string()), id: request.id },
+                }
+            }
+
+            "memory_batch_create" => {
+                let params = request.params.unwrap_or_default();
+                let brain = &self.brain;
+
+                let memories = params.get("memories").and_then(|v| v.as_array());
+                if memories.is_none() {
+                    return McpResponse { result: None, error: Some("memories array required".to_string()), id: request.id };
+                }
+
+                let mut created = Vec::new();
+                let mut errors = Vec::new();
+
+                for (i, mem) in memories.unwrap().iter().enumerate() {
+                    let content = mem.get("content").and_then(|v| v.as_str()).unwrap_or("");
+                    if content.is_empty() {
+                        errors.push(format!("Item {}: content required", i));
+                        continue;
+                    }
+
+                    let importance = mem.get("importance").and_then(|v| v.as_f64()).unwrap_or(0.5) as f32;
+                    let valence = mem.get("valence").and_then(|v| v.as_f64()).unwrap_or(0.0) as f32;
+                    let arousal = mem.get("arousal").and_then(|v| v.as_f64()).unwrap_or(0.0) as f32;
+                    let tags: Vec<String> = mem.get("tags").and_then(|v| v.as_array())
+                        .map(|arr| arr.iter().filter_map(|v| v.as_str().map(String::from)).collect())
+                        .unwrap_or_default();
+                    let memory_type = mem.get("memory_type").and_then(|v| v.as_str()).unwrap_or("fact");
+                    let category = mem.get("category").and_then(|v| v.as_str()).unwrap_or("fact");
+
+                    match brain.create_memory(content, importance, valence, arousal, &tags, memory_type, category, None).await {
+                        Ok(id) => created.push(serde_json::json!({"id": id, "index": i})),
+                        Err(e) => errors.push(format!("Item {}: {}", i, e)),
+                    }
+                }
+
+                serde_json::json!({
+                    "created": created,
+                    "errors": errors,
+                    "total": memories.unwrap().len()
+                })
+            }
+
+            "memory_update" => {
+                let params = request.params.unwrap_or_default();
+                let brain = &self.brain;
+
+                let id = params.get("id").and_then(|v| v.as_str());
+                if id.is_none() {
+                    return McpResponse { result: None, error: Some("id required".to_string()), id: request.id };
+                }
+                let id = id.unwrap();
+
+                let content = params.get("content").and_then(|v| v.as_str());
+                let importance = params.get("importance").and_then(|v| v.as_f64()).map(|v| v as f32);
+                let memory_type = params.get("memory_type").and_then(|v| v.as_str());
+                let category = params.get("category").and_then(|v| v.as_str());
+                let tags = params.get("tags").and_then(|v| v.as_array())
+                    .map(|arr| arr.iter().filter_map(|v| v.as_str().map(String::from)).collect());
+
+                match brain.update_memory(id, content, importance, memory_type, category, tags).await {
+                    Ok(_) => serde_json::json!({"status": "updated", "id": id}),
+                    Err(e) => return McpResponse { result: None, error: Some(e.to_string()), id: request.id },
+                }
+            }
+
+            "memory_pin" => {
+                let params = request.params.unwrap_or_default();
+                let brain = &self.brain;
+                let id = params.get("id").and_then(|v| v.as_str()).unwrap_or("");
+
+                match brain.set_memory_pinned(id, true).await {
+                    Ok(_) => serde_json::json!({"status": "pinned", "id": id}),
+                    Err(e) => return McpResponse { result: None, error: Some(e.to_string()), id: request.id },
+                }
+            }
+
+            "memory_unpin" => {
+                let params = request.params.unwrap_or_default();
+                let brain = &self.brain;
+                let id = params.get("id").and_then(|v| v.as_str()).unwrap_or("");
+
+                match brain.set_memory_pinned(id, false).await {
+                    Ok(_) => serde_json::json!({"status": "unpinned", "id": id}),
+                    Err(e) => return McpResponse { result: None, error: Some(e.to_string()), id: request.id },
+                }
+            }
+
+            "memory_set_category" => {
+                let params = request.params.unwrap_or_default();
+                let brain = &self.brain;
+                let id = params.get("id").and_then(|v| v.as_str()).unwrap_or("");
+                let category = params.get("category").and_then(|v| v.as_str()).unwrap_or("");
+
+                match brain.set_memory_category(id, category).await {
+                    Ok(_) => serde_json::json!({"status": "updated", "id": id, "category": category}),
                     Err(e) => return McpResponse { result: None, error: Some(e.to_string()), id: request.id },
                 }
             }
