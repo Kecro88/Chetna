@@ -15,3 +15,6 @@ target/
 
 # Backup files
 *.backup
+
+# Study/temp folders
+tmp_study/
