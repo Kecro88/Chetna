@@ -35,10 +35,11 @@ pub async fn api_key_auth(
         .ok()
         .filter(|k| !k.is_empty())
         .or_else(|| {
-            // Fall back to user config file using blocking read
-            // This is safe because config reads are fast
-            let config_guard = user_config.blocking_read();
-            config_guard.api_key.clone().filter(|k| !k.is_empty())
+            // Try to read from config - if fails (locked), skip auth
+            match user_config.try_read() {
+                Ok(config_guard) => config_guard.api_key.clone().filter(|k| !k.is_empty()),
+                Err(_) => None, // Config locked, skip auth
+            }
         });
 
     // If no API key is configured, allow all requests (development mode)
