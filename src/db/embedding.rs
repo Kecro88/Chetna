@@ -78,7 +78,7 @@ impl Embedder {
         api_key: Option<String>,
         base_url: String,
         conn: Arc<Mutex<Connection>>,
-    ) -> Self {
+    ) -> Result<Self, Box<dyn std::error::Error + Send + Sync>> {
         let dimensions = match model.as_str() {
             "nomic-embed-text" | "mxbai-embed-large" => 768,
             "text-embedding-3-small" => 1536,
@@ -90,10 +90,9 @@ impl Embedder {
         let client = reqwest::Client::builder()
             .timeout(std::time::Duration::from_secs(30))
             .connect_timeout(std::time::Duration::from_secs(10))
-            .build()
-            .expect("Failed to create HTTP client");
+            .build()?;
 
-        Self {
+        Ok(Self {
             provider,
             model,
             api_key,
@@ -101,7 +100,7 @@ impl Embedder {
             conn,
             dimensions,
             client,
-        }
+        })
     }
 
     pub fn dimensions(&self) -> usize {

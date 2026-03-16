@@ -6,7 +6,7 @@ use axum::{
 };
 use std::sync::Arc;
 use serde::{Deserialize, Serialize};
-use crate::{Brain, config_file::UserConfig, db::brain::RecallWeights};
+use crate::{Brain, config_file::UserConfig, db::brain::{RecallWeights, CATEGORIES}};
 use tracing::error;
 
 const MAX_CONTENT_LENGTH: usize = 50_000;
@@ -185,12 +185,24 @@ async fn create_memory(
     }
     if let Some(ref tags) = req.tags {
         if tags.len() > MAX_TAGS {
-            return Err(format!("Too many tags (max {})", MAX_TAGS));
+            return Err(format!("Too many tag (max {})", MAX_TAGS));
         }
         for tag in tags {
             if tag.len() > MAX_TAG_LENGTH {
                 return Err(format!("Tag '{}' exceeds maximum length of {} characters", tag, MAX_TAG_LENGTH));
             }
+        }
+    }
+
+    if let Some(ref session_id) = req.session_id {
+        if !session_id.is_empty() && brain.get_session(session_id).await.is_err() {
+            return Err(format!("Session not found: {}", session_id));
+        }
+    }
+
+    if let Some(ref category) = req.category {
+        if !category.is_empty() && !CATEGORIES.contains(&category.as_str()) {
+            return Err(format!("Invalid category '{}'. Valid options: {:?}", category, CATEGORIES));
         }
     }
 

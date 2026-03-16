@@ -1,5 +1,6 @@
 use axum::{
     extract::State,
+    http::StatusCode,
     routing::get,
     Json, Router,
 };
@@ -32,16 +33,19 @@ pub struct SkillResponse {
     pub created_at: String,
 }
 
-async fn list_skills(State((brain, _)): State<(Arc<Brain>, Arc<tokio::sync::RwLock<UserConfig>>)>) -> Json<Vec<SkillResponse>> {
-    let skills = brain.list_skills().await.unwrap_or_default();
-    Json(skills.into_iter().map(|s| SkillResponse {
+async fn list_skills(State((brain, _)): State<(Arc<Brain>, Arc<tokio::sync::RwLock<UserConfig>>)>) -> Result<Json<Vec<SkillResponse>>, StatusCode> {
+    let skills = brain.list_skills().await.map_err(|e| {
+        tracing::error!("Failed to list skills: {}", e);
+        StatusCode::INTERNAL_SERVER_ERROR
+    })?;
+    Ok(Json(skills.into_iter().map(|s| SkillResponse {
         id: s.id,
         name: s.name,
         description: s.description,
         code: s.code,
         language: s.language,
         created_at: s.created_at,
-    }).collect())
+    }).collect()))
 }
 
 async fn get_skill(

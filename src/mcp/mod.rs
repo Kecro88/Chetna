@@ -36,7 +36,7 @@ pub struct McpServer {
 
 impl McpServer {
     pub fn new(_brain: Arc<Mutex<Brain>>) -> Self {
-        panic!("McpServer::new() is deprecated. Use McpServer::new_with_brain() with a real Brain instance for production. This constructor creates an in-memory database which is only suitable for testing.")
+        panic!("McpServer::new() is deprecated. Use McpServer::new_with_brain() with a real Brain instance.")
     }
 
     pub fn new_with_brain(brain: Arc<Brain>) -> Self {
@@ -379,6 +379,12 @@ impl McpServer {
                 
                 let memory_type = params.get("memory_type").and_then(|v| v.as_str()).unwrap_or("fact");
                 let category = params.get("category").and_then(|v| v.as_str()).unwrap_or("fact");
+                
+                const CATEGORIES: &[&str] = &["fact", "preference", "rule", "experience", "skill_learned"];
+                if !CATEGORIES.contains(&category) {
+                    return McpResponse { result: None, error: Some(format!("Invalid category '{}'. Valid options: {:?}", category, CATEGORIES)), id: request.id };
+                }
+                
                 let session_id = params.get("session_id").and_then(|v| v.as_str());
                 
                 match brain.create_memory(content, importance, valence, arousal, &tags, memory_type, category, session_id).await {
@@ -497,8 +503,9 @@ impl McpServer {
 
                 let mut created = Vec::new();
                 let mut errors = Vec::new();
+                let memories_vec = memories.as_ref().expect("memories should be present");
 
-                for (i, mem) in memories.unwrap().iter().enumerate() {
+                for (i, mem) in memories_vec.iter().enumerate() {
                     let content = mem.get("content").and_then(|v| v.as_str()).unwrap_or("");
                     if content.is_empty() {
                         errors.push(format!("Item {}: content required", i));
@@ -523,7 +530,7 @@ impl McpServer {
                 serde_json::json!({
                     "created": created,
                     "errors": errors,
-                    "total": memories.unwrap().len()
+                    "total": memories_vec.len()
                 })
             }
 
@@ -531,11 +538,10 @@ impl McpServer {
                 let params = request.params.unwrap_or_default();
                 let brain = &self.brain;
 
-                let id = params.get("id").and_then(|v| v.as_str());
-                if id.is_none() {
-                    return McpResponse { result: None, error: Some("id required".to_string()), id: request.id };
-                }
-                let id = id.unwrap();
+                let id = match params.get("id").and_then(|v| v.as_str()) {
+                    Some(s) => s,
+                    None => return McpResponse { result: None, error: Some("id required".to_string()), id: request.id },
+                };
 
                 let content = params.get("content").and_then(|v| v.as_str());
                 let importance = params.get("importance").and_then(|v| v.as_f64()).map(|v| v as f32);
@@ -588,7 +594,13 @@ impl McpServer {
                 let params = request.params.unwrap_or_default();
                 let brain = &self.brain;
                 
-                let name = params.get("name").and_then(|v| v.as_str()).unwrap_or("default");
+                let name = params.get("name").and_then(|v| v.as_str()).unwrap_or("").trim();
+                if name.is_empty() {
+                    return McpResponse { result: None, error: Some("Session name cannot be empty".to_string()), id: request.id };
+                }
+                if name.len() > 255 {
+                    return McpResponse { result: None, error: Some("Session name exceeds maximum length of 255 characters".to_string()), id: request.id };
+                }
                 let agent_id = params.get("agent_id").and_then(|v| v.as_str());
                 
                 match brain.create_session(name, agent_id).await {
@@ -630,7 +642,13 @@ impl McpServer {
                 let params = request.params.unwrap_or_default();
                 let brain = &self.brain;
                 
-                let name = params.get("name").and_then(|v| v.as_str()).unwrap_or("");
+                let name = params.get("name").and_then(|v| v.as_str()).unwrap_or("").trim();
+                if name.is_empty() {
+                    return McpResponse { result: None, error: Some("Skill name cannot be empty".to_string()), id: request.id };
+                }
+                if name.len() > 255 {
+                    return McpResponse { result: None, error: Some("Skill name exceeds maximum length of 255 characters".to_string()), id: request.id };
+                }
                 let description = params.get("description").and_then(|v| v.as_str()).unwrap_or("");
                 let code = params.get("code").and_then(|v| v.as_str()).unwrap_or("");
                 let language = params.get("language").and_then(|v| v.as_str()).unwrap_or("text");

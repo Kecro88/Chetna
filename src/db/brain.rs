@@ -302,20 +302,32 @@ impl Brain {
 
         let conn = Arc::new(Mutex::new(conn));
 
-        let embedder = embedder_config.map(|config| {
+        let embedder = embedder_config.and_then(|config| {
             let api_key = config.api_key.clone();
             let model = config.model.clone();
-            Embedder::new(
+            match Embedder::new(
                 config.provider(),
                 model,
                 api_key,
                 config.base_url(),
                 conn.clone(),
-            )
+            ) {
+                Ok(e) => Some(e),
+                Err(e) => {
+                    tracing::error!("Failed to create embedder: {}", e);
+                    None
+                }
+            }
         });
 
         // Try to load config, but don't fail if not available
-        let config = crate::Config::from_env().ok();
+        let config = match crate::Config::from_env() {
+            Ok(c) => Some(c),
+            Err(e) => {
+                tracing::warn!("Failed to load config from environment: {}. Using defaults.", e);
+                None
+            }
+        };
 
         info!("Brain initialized at {}", db_path);
 

@@ -1,8 +1,9 @@
 pub mod memory;
 pub mod session;
 pub mod stats;
-pub mod config_api;
 pub mod auth;
+pub mod procedure;
+pub mod skill;
 
 use axum::{extract::State, Router, routing::{get, post}, Json, response::Sse};
 use futures::stream::Stream;
@@ -66,6 +67,8 @@ pub fn create_router(
         .nest("/api/memory", memory::router(brain.clone()))
         .nest("/api/session", session::router(brain.clone()))
         .nest("/api/stats", stats::router(brain.clone()))
+        .nest("/api/procedure", procedure::router(brain.clone()))
+        .nest("/api/skill", skill::router(brain.clone()))
         .route("/api/config/models", get(list_models))
         .route("/api/config/cache", get(cache_stats).post(clear_cache))
         .route("/api/config/embedding/set", post(set_embedding_handler))
@@ -145,28 +148,44 @@ async fn connection_status(
     let model = config_guard.embedding_model.clone().unwrap_or_else(|| "nomic-embed-text".to_string());
 
     if has_embedder {
-        if let Ok(resp) = reqwest::get(format!("{}/api/tags", base_url)).await {
-            if resp.status().is_success() {
-                if let Ok(json) = resp.json::<serde_json::Value>().await {
-                    embedding_connected = true;
+        let client = reqwest::Client::builder()
+            .timeout(Duration::from_secs(5))
+            .build()
+            .unwrap_or_default();
+        match client.get(format!("{}/api/tags", base_url)).send().await {
+            Ok(resp) => {
+                if resp.status().is_success() {
+                    match resp.json::<serde_json::Value>().await {
+                        Ok(json) => {
+                            embedding_connected = true;
 
-                    if let Some(models) = json.get("models").and_then(|m| m.as_array()) {
-                        for model_entry in models {
-                            if let Some(name) = model_entry.get("name").and_then(|n| n.as_str()) {
-                                available_models.push(name.to_string());
-                                if name == model {
-                                    model_installed = true;
+                            if let Some(models) = json.get("models").and_then(|m| m.as_array()) {
+                                for model_entry in models {
+                                    if let Some(name) = model_entry.get("name").and_then(|n| n.as_str()) {
+                                        available_models.push(name.to_string());
+                                        if name == model {
+                                            model_installed = true;
+                                        }
+                                    }
                                 }
                             }
+
+                            embedding_model_name = if model_installed {
+                                model.clone()
+                            } else {
+                                format!("{} (not installed)", model)
+                            };
+                        }
+                        Err(e) => {
+                            tracing::warn!("Failed to parse embedding models response: {}", e);
                         }
                     }
-
-                    embedding_model_name = if model_installed {
-                        model.clone()
-                    } else {
-                        format!("{} (not installed)", model)
-                    };
+                } else {
+                    tracing::warn!("Embedding server returned status: {}", resp.status());
                 }
+            }
+            Err(e) => {
+                tracing::warn!("Failed to connect to embedding server at {}: {}", base_url, e);
             }
         }
     }
@@ -179,10 +198,21 @@ async fn connection_status(
 
     let llm_configured = config_guard.llm_model.is_some();
     if llm_configured {
-        if let Ok(resp) = reqwest::get(format!("{}/api/tags", llm_base_url)).await {
-            if resp.status().is_success() {
-                llm_connected = true;
-                llm_model_name = llm_model.clone();
+        let client = reqwest::Client::builder()
+            .timeout(Duration::from_secs(5))
+            .build()
+            .unwrap_or_default();
+        match client.get(format!("{}/api/tags", llm_base_url)).send().await {
+            Ok(resp) => {
+                if resp.status().is_success() {
+                    llm_connected = true;
+                    llm_model_name = llm_model.clone();
+                } else {
+                    tracing::warn!("LLM server returned status: {}", resp.status());
+                }
+            }
+            Err(e) => {
+                tracing::warn!("Failed to connect to LLM server at {}: {}", llm_base_url, e);
             }
         }
     }
@@ -392,10 +422,19 @@ async fn test_embedding_handler(
     let base_url = req.get("base_url").and_then(|b| b.as_str()).unwrap_or("http://localhost:11434");
     let model = req.get("model").and_then(|m| m.as_str()).unwrap_or("");
     
-    let client = reqwest::Client::builder()
+    let client = match reqwest::Client::builder()
         .timeout(std::time::Duration::from_secs(10))
         .build()
-        .unwrap_or_default();
+    {
+        Ok(c) => c,
+        Err(e) => {
+            tracing::error!("Failed to create HTTP client: {}", e);
+            return axum::Json(serde_json::json!({
+                "success": false,
+                "message": "Failed to create HTTP client"
+            }));
+        }
+    };
     
     let models_result = client
         .get(format!("{}/api/tags", base_url))

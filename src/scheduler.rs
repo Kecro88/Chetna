@@ -3,13 +3,14 @@
 use crate::db::brain::Brain;
 use crate::config_file::UserConfig;
 use std::sync::Arc;
+use std::sync::atomic::{AtomicBool, Ordering};
 use tokio::sync::{Mutex, watch};
 use tokio::time::Duration;
 use tracing::{info, warn};
 
 pub struct Scheduler {
     brain: Arc<Brain>,
-    running: Arc<Mutex<bool>>,
+    running: Arc<AtomicBool>,
     user_config: Arc<tokio::sync::RwLock<UserConfig>>,
     shutdown_tx: Arc<Mutex<Option<watch::Sender<()>>>>,
 }
@@ -18,20 +19,17 @@ impl Scheduler {
     pub fn new(brain: Arc<Brain>, user_config: Arc<tokio::sync::RwLock<UserConfig>>) -> Self {
         Self {
             brain,
-            running: Arc::new(Mutex::new(false)),
+            running: Arc::new(AtomicBool::new(false)),
             user_config,
             shutdown_tx: Arc::new(Mutex::new(None)),
         }
     }
 
     pub async fn start(&self) {
-        let mut is_running = self.running.lock().await;
-        if *is_running {
+        if self.running.swap(true, Ordering::SeqCst) {
             warn!("Scheduler already running");
             return;
         }
-        *is_running = true;
-        drop(is_running);
 
         let brain = self.brain.clone();
         let running = self.running.clone();
@@ -70,8 +68,7 @@ impl Scheduler {
                 }
 
                 {
-                    let is_running = running.lock().await;
-                    if !*is_running {
+                    if !running.load(Ordering::SeqCst) {
                         break;
                     }
                 }
@@ -114,18 +111,14 @@ impl Scheduler {
             }
 
             // Reset running flag on exit so scheduler can be restarted
-            let mut is_running = running.lock().await;
-            *is_running = false;
-            drop(is_running);
+            running.store(false, Ordering::SeqCst);
 
             info!("📅 Scheduler stopped");
         });
     }
 
     pub async fn stop(&self) {
-        let mut is_running = self.running.lock().await;
-        *is_running = false;
-        drop(is_running);
+        self.running.store(false, Ordering::SeqCst);
 
         let mut tx_guard = self.shutdown_tx.lock().await;
         if let Some(tx) = tx_guard.take() {

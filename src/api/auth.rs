@@ -14,6 +14,21 @@ use std::sync::Arc;
 use tokio::sync::RwLock;
 use crate::config_file::UserConfig;
 
+fn timing_safe_eq(a: &str, b: &str) -> bool {
+    use std::hint::black_box;
+    if a.len() != b.len() {
+        return false;
+    }
+    let a_bytes = a.as_bytes();
+    let b_bytes = b.as_bytes();
+    let mut result = 0u8;
+    for i in 0..a_bytes.len() {
+        result |= a_bytes[i] ^ b_bytes[i];
+        black_box(result);
+    }
+    result == 0
+}
+
 pub type SharedConfig = Arc<RwLock<UserConfig>>;
 
 pub async fn api_key_auth(
@@ -44,6 +59,11 @@ pub async fn api_key_auth(
 
     // If no API key is configured, allow all requests (development mode)
     if configured_key.is_none() {
+        use std::sync::Once;
+        static WARNED: Once = Once::new();
+        WARNED.call_once(|| {
+            tracing::warn!("API authentication is DISABLED - no CHETNA_API_KEY configured. This is insecure for production!");
+        });
         return Ok(next.run(req).await);
     }
 
@@ -58,7 +78,7 @@ pub async fn api_key_auth(
     // Validate API key
     if let Some(key) = api_key {
         if let Some(ref configured) = configured_key {
-            if key == *configured {
+            if timing_safe_eq(&key, configured) {
                 return Ok(next.run(req).await);
             }
         }
@@ -70,7 +90,7 @@ pub async fn api_key_auth(
 
 pub fn check_api_key(request_key: Option<&str>, configured_key: Option<&str>) -> bool {
     match (request_key, configured_key) {
-        (Some(req), Some(cfg)) => req == cfg,
+        (Some(req), Some(cfg)) => timing_safe_eq(req, cfg),
         (None, None) => true, // No auth configured
         _ => false,
     }

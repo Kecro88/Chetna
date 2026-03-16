@@ -1,5 +1,6 @@
 use axum::{
     extract::State,
+    http::StatusCode,
     routing::{get, post},
     Json, Router,
 };
@@ -30,15 +31,18 @@ pub struct SessionResponse {
     pub ended_at: Option<String>,
 }
 
-async fn list_sessions(State((brain, _)): State<(Arc<Brain>, Arc<tokio::sync::RwLock<UserConfig>>)>) -> Json<Vec<SessionResponse>> {
-    let sessions = brain.list_sessions(50).await.unwrap_or_default();
-    Json(sessions.into_iter().map(|s| SessionResponse {
+async fn list_sessions(State((brain, _)): State<(Arc<Brain>, Arc<tokio::sync::RwLock<UserConfig>>)>) -> Result<Json<Vec<SessionResponse>>, StatusCode> {
+    let sessions = brain.list_sessions(50).await.map_err(|e| {
+        tracing::error!("Failed to list sessions: {}", e);
+        StatusCode::INTERNAL_SERVER_ERROR
+    })?;
+    Ok(Json(sessions.into_iter().map(|s| SessionResponse {
         id: s.id,
         name: s.name,
         agent_id: s.agent_id,
         started_at: s.started_at,
         ended_at: s.ended_at,
-    }).collect())
+    }).collect()))
 }
 
 async fn get_session(
@@ -59,7 +63,15 @@ async fn create_session(
     State((brain, _)): State<(Arc<Brain>, Arc<tokio::sync::RwLock<UserConfig>>)>,
     Json(req): Json<CreateSessionRequest>,
 ) -> Result<Json<SessionResponse>, String> {
-    let id = brain.create_session(&req.name, req.agent_id.as_deref())
+    let name = req.name.trim();
+    if name.is_empty() {
+        return Err("Session name cannot be empty".to_string());
+    }
+    if name.len() > 255 {
+        return Err("Session name exceeds maximum length of 255 characters".to_string());
+    }
+    
+    let id = brain.create_session(name, req.agent_id.as_deref())
         .await
         .map_err(|e| e.to_string())?;
     let session = brain.get_session(&id).await.map_err(|e| e.to_string())?;
