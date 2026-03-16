@@ -1569,44 +1569,26 @@ impl Brain {
         let fragments_text: String = fragments
             .iter()
             .enumerate()
-            .map(|(i, m)| format!("[{}] {}\n    Type: {}, Importance: {:.2}", i + 1, m.content, m.memory_type, m.importance))
+            .map(|(i, m)| format!("[{}] {} (type:{})", i + 1, &m.content[..m.content.len().min(100)], m.memory_type))
             .collect::<Vec<_>>()
-            .join("\n\n");
+            .join("\n");
 
-        let prompt = format!(r#"You are a MEMORY SYNTHESIS AI. Your goal is to find patterns in fragmented user memories and create coherent insights.
+        let prompt = format!(r##"Find patterns in these memories. Respond JSON:
+{{
+  "syntheses": [{{"insight": "...", "confidence": 0.5, "importance": 0.5}}],
+  "no_synthesis": false
+}}
 
-STRICT RULES:
-1. ONLY create insights directly supported by the fragments - NEVER hallucinate
-2. If no clear pattern exists, return no_synthesis: true
-3. NEVER infer medical conditions, allergies, or health issues unless EXPLICITLY stated in fragments
-4. Keep synthesized insight to ONE clear statement (max 2 sentences)
-5. Set importance based on: how many fragments support it (more = higher) and how certain you are
-
-## Fragments (user memories):
+Memories:
 {}
 
-## Response Format (JSON only, no other text):
-{{
-  "syntheses": [
-    {{
-      "insight": "what the user prefers/knows/does (factual)",
-      "confidence": 0.0-1.0,
-      "supporting_fragments": [1, 2, 3],
-      "reasoning": "why this synthesis is valid",
-      "importance": 0.0-1.0,
-      "memory_type": "preference|fact|rule"
-    }}
-  ],
-  "no_synthesis": false,
-  "reason": ""
-}}
-"#, fragments_text);
+JSON:"##, fragments_text);
 
         let base_url = config.llm_base_url.unwrap_or_else(|| "http://localhost:11434".to_string());
         let model = config.llm_model.clone();
 
         let client = reqwest::Client::builder()
-            .timeout(std::time::Duration::from_secs(45))
+            .timeout(std::time::Duration::from_secs(120))
             .build()
             .unwrap_or_default();
 
@@ -1616,6 +1598,8 @@ STRICT RULES:
             "stream": false
         });
 
+        tracing::info!("🤖 Sending to LLM: {} at {}", model, base_url);
+        
         let response = match client.post(format!("{}/api/chat", base_url)).json(&request_body).send().await {
             Ok(resp) if resp.status().is_success() => match resp.json::<serde_json::Value>().await {
                 Ok(json) => json,
@@ -1626,12 +1610,26 @@ STRICT RULES:
                     warnings: vec!["Failed to parse LLM response".to_string()],
                 })
             },
-            _ => return Ok(SynthesisResult {
-                fragments_analyzed: fragments.len(),
-                syntheses_created: 0,
-                syntheses: vec![],
-                warnings: vec!["LLM request failed".to_string()],
-            })
+            Ok(resp) => {
+                let status = resp.status();
+                let error_text = resp.text().await.unwrap_or_default();
+                tracing::warn!("LLM request failed with status {}: {}", status, error_text);
+                return Ok(SynthesisResult {
+                    fragments_analyzed: fragments.len(),
+                    syntheses_created: 0,
+                    syntheses: vec![],
+                    warnings: vec![format!("LLM request failed: {} - {}", status, error_text)],
+                })
+            },
+            Err(e) => {
+                tracing::warn!("LLM request error: {}", e);
+                return Ok(SynthesisResult {
+                    fragments_analyzed: fragments.len(),
+                    syntheses_created: 0,
+                    syntheses: vec![],
+                    warnings: vec![format!("LLM request failed: {}", e)],
+                })
+            }
         };
 
         let llm_response: LlmSynthesisResponse = match serde_json::from_value(response) {
