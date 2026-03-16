@@ -1596,7 +1596,8 @@ JSON:"##, fragments_text);
         let request_body = serde_json::json!({
             "model": model,
             "messages": [{"role": "user", "content": prompt}],
-            "stream": false
+            "stream": false,
+            "think": false
         });
 
         tracing::info!("🤖 Sending to LLM: {} at {}", model, base_url);
@@ -1633,7 +1634,26 @@ JSON:"##, fragments_text);
             }
         };
 
-        let llm_response: LlmSynthesisResponse = match serde_json::from_value(response) {
+        // Extract JSON from markdown code blocks if present
+        let mut json_value = response.clone();
+        if let Some(obj) = response.as_object() {
+            if let Some(msg) = obj.get("message").and_then(|m| m.as_object()) {
+                if let Some(content) = msg.get("content").and_then(|c| c.as_str()) {
+                    // Try to extract JSON from markdown code blocks
+                    let json_str = content
+                        .trim()
+                        .trim_start_matches("```json")
+                        .trim_start_matches("```")
+                        .trim_end_matches("```")
+                        .trim();
+                    if let Ok(parsed) = serde_json::from_str::<serde_json::Value>(json_str) {
+                        json_value = parsed;
+                    }
+                }
+            }
+        }
+
+        let llm_response: LlmSynthesisResponse = match serde_json::from_value(json_value) {
             Ok(r) => r,
             Err(e) => return Ok(SynthesisResult {
                 fragments_analyzed: fragments.len(),
