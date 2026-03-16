@@ -54,7 +54,8 @@ lru = "0.12"
 # nalgebra = "0.32"
 
 # Async LRU cache
-# futures = "0.3"
+futures = "0.3"
+futures-util = "0.3"
 
 [dev-dependencies]
 tokio-test = "0.4"

@@ -4,11 +4,56 @@ pub mod stats;
 pub mod config_api;
 pub mod auth;
 
-use axum::{extract::State, Router, routing::{get, post}, Json};
-use serde::Deserialize;
+use axum::{extract::State, Router, routing::{get, post}, Json, response::Sse};
+use futures::stream::Stream;
+use std::convert::Infallible;
 use std::sync::Arc;
+use std::time::Duration;
 use crate::{Brain, config, config_file::UserConfig};
 use crate::api::auth::api_key_auth;
+
+fn create_status_stream(
+    brain: Arc<Brain>,
+    has_embedder: bool,
+    base_url: String,
+    model: String,
+) -> Sse<impl Stream<Item = Result<axum::response::sse::Event, Infallible>>> {
+    // Use a simple stream that yields one initial event
+    // The client will poll /api/status/connections for continuous updates
+    // This keeps SSE simple while dashboard already polls every 30s
+    let stream = futures::stream::once(async move {
+        let mut embedding_connected = false;
+        let embedding_model_name = model.clone();
+        
+        if has_embedder {
+            let client = reqwest::Client::builder()
+                .timeout(Duration::from_secs(5))
+                .build()
+                .unwrap_or_default();
+                
+            let request = client.get(format!("{}/api/tags", base_url));
+            if let Ok(resp) = request.send().await {
+                if resp.status().is_success() {
+                    embedding_connected = true;
+                }
+            }
+        }
+        
+        let state = brain.get_connection_state().await;
+        
+        let event_data = format!(
+            r#"{{"embedding_connected":{},"embedding_model":"{}","circuit_breaker_open":{},"timestamp":"{}"}}"#,
+            embedding_connected,
+            embedding_model_name.replace('"', "'"),
+            state.consecutive_failures >= 3,
+            chrono::Utc::now().to_rfc3339()
+        );
+        
+        Ok::<_, Infallible>(axum::response::sse::Event::default().data(event_data))
+    });
+    
+    Sse::new(stream)
+}
 
 pub fn create_router(
     brain: Arc<Brain>,
@@ -30,6 +75,7 @@ pub fn create_router(
         .route("/api/memory/decay", post(run_decay))
         .route("/api/memory/flush", post(flush_low_importance))
         .route("/api/status/connections", get(connection_status))
+        .route("/api/status/stream", get(connection_status_stream))
         .route("/api/capabilities", get(capabilities))
         .route("/api/config/user", get(get_user_config).post(set_user_config))
         .route("/mcp", get(mcp_list_tools).post(mcp_handle))
@@ -159,6 +205,20 @@ async fn connection_status(
             "base_url": llm_base_url,
         }
     }))
+}
+
+async fn connection_status_stream(
+    State((brain, user_config)): State<(Arc<Brain>, Arc<tokio::sync::RwLock<UserConfig>>)>,
+) -> Sse<impl Stream<Item = Result<axum::response::sse::Event, Infallible>>> {
+    let has_embedder = brain.has_embedder();
+    let (base_url, model) = {
+        let config_guard = user_config.read().await;
+        let base = config_guard.embedding_base_url.clone().unwrap_or_else(|| "http://localhost:11434".to_string());
+        let model = config_guard.embedding_model.clone().unwrap_or_else(|| "nomic-embed-text".to_string());
+        (base, model)
+    };
+
+    create_status_stream(brain, has_embedder, base_url, model)
 }
 
 async fn capabilities(

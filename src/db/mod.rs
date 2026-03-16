@@ -252,20 +252,6 @@ pub fn init_db(conn: &Connection) -> SqliteResult<()> {
         "#,
     )?;
     
-    // Create sessions table with cache
-    conn.execute_batch(
-        r#"
-        CREATE TABLE IF NOT EXISTS session_cache (
-            session_id TEXT PRIMARY KEY,
-            cached_memories TEXT NOT NULL,
-            last_accessed TEXT NOT NULL,
-            ttl_seconds INTEGER NOT NULL DEFAULT 3600
-        );
-        
-        CREATE INDEX IF NOT EXISTS idx_session_cache_access ON session_cache(last_accessed);
-        "#,
-    )?;
-    
     info!("✅ Database schema initialized");
     Ok(())
 }

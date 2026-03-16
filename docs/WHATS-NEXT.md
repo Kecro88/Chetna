@@ -123,20 +123,117 @@ fn tier_label(&self) -> &'static str {
 
 ---
 
-## Technical Debt
+## ✅ Completed (v0.3.1)
 
-### To Refactor
-- [ ] Remove session_cache module (unused dead code)
-- [ ] Normalize database schema (28 columns in one table)
-- [ ] Consolidate config API (7 endpoints → 2)
-- [ ] Add integration tests (currently zero tests)
-- [ ] Add OpenAPI spec for API introspection
+### Recall with Explanation
+**Status:** ✅ COMPLETED
+
+- New endpoint: `POST /api/memory/search/explain`
+- Returns memory + score breakdown (similarity, importance, recency, access, emotional)
+- Returns raw factors (hours_old, is_pinned, access_count)
+- Shows weights used for transparency
+
+### Performance Optimizations
+**Status:** ✅ COMPLETED
+
+- Added 30s request timeout + 10s connect timeout to embedder
+- HTTP client now reused across requests (not created per-call)
+- Prevents hangs on network issues
+
+### Real-time Connection Monitoring
+**Status:** ✅ COMPLETED
+
+- New endpoint: `GET /api/status/stream` (SSE)
+- Circuit breaker pattern: 3 consecutive failures = open
+- Connection state tracked in Brain
+- Dashboard now auto-refreshes status every 30s
+- Alert banner shows when embedder disconnected
+
+---
+
+## High-Feasibility Quick Wins 🎯
+
+Based on strategic analysis - these provide real value without bloat:
+
+### Priority 1: Configurable Recall Weights
+**Status:** Low priority - current defaults work well for most use cases
+- Can be added if users need different weighting
+
+---
+
+### Priority 2: Recall with Explanation
+**Status:** ✅ COMPLETED (v0.3.1)
+- Endpoint: `POST /api/memory/search/explain`
+- Returns score breakdown for debugging
+
+### Priority 3: Expanded Health Metrics
+**Status:** Partially done - connection status works
+- Could add cache hit rate, latency metrics if needed
+
+---
+
+### Priority 4: Framework Integrations
+**Status:** Deferred - REST API already works with any framework
+- LangChain/LlamaIndex can use REST directly
+- MCP protocol provides additional compatibility
+- Adding SDK wrappers adds maintenance burden
+
+---
+
+### Priority 5: Configurable Decay Strategies
+**Status:** Low priority - current per-category decay works fine
+
+### Priority 6: Memory Recipe Book
+**Status:** Documentation task - can be added later
+
+---
+
+## Future Considerations
+
+### Memory Layers
+**Status:** Deferred - not needed for current use cases
+- Existing importance + access_count already encodes priority
+- Display-only labels can be added if needed
+
+### What Chetna Is
+- Memory storage + retrieval system
+- NOT a database (uses SQLite)
+- NOT an agent framework  
+- NOT an embedding service
+
+### What to Focus On
+- Memory storage + retrieval (Chetna's job)
+- Reliability + speed
+- Observability/debugging
+- Simple, clean API
+
+### What NOT to Build (Anti-Bloat)
+- Pluggable DB backends (SQLite handles 99%)
+- Graph database features (use NornicDB)
+- Working memory (transient, belongs in agent layer)
+- Procedural execution (makes it an agent framework)
+- LLMs for re-scoring (agent handles intelligence)
+
+---
+
+## Technical Debt & Cleanup
 
 ### To Fix
+- [x] Semantic search threshold inconsistency - FIXED in recent update
 - [ ] Embedding dimensions hardcoded (should query provider)
 - [ ] Config sync can corrupt .env file
 - [ ] Error messages leak implementation details
-- [ ] Semantic search threshold inconsistency (0.3 vs 0.7)
+
+### To Refactor
+- [x] session_cache table exists but unused - SCHEMA CAN BE CLEANED but won't break existing DBs
+- [ ] Normalize database schema (28 columns in one table)
+- [ ] Consolidate config API (7 endpoints → 2)
+- [ ] Add integration tests
+
+### Done
+- [x] Recall with explanation - IMPLEMENTED
+- [x] Connection monitoring - IMPLEMENTED  
+- [x] HTTP timeout - IMPLEMENTED
 
 ---
 

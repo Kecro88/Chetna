@@ -298,6 +298,11 @@ const HEADER_HTML: &str = r#"
     <input type="password" id="apiKeyInput" placeholder="Enter API key..." style="max-width:250px">
     <button class="btn btn-primary" onclick="saveApiKey()">Save</button>
 </div>
+<div id="connectionAlert" class="auth-banner hidden" style="background:#2a0a0a;border-color:#442222;">
+    <span style="color:#ff6b6b">⚠️</span>
+    <span style="flex:1" id="connectionAlertText">Embedder disconnected - using fallback mode</span>
+    <button class="btn" onclick="refreshConnection()">Retry</button>
+</div>
 <div id="toastContainer" class="toast-container"></div>
 <div id="globalSpinner" class="spinner-overlay hidden">
     <div class="spinner"></div>
@@ -478,6 +483,8 @@ async function loadAutoStatus() {{
     }} catch(e) {{ if (e.message !== 'AUTH_REQUIRED') console.error('Failed to load auto status:', e); }}
 }}
 
+let lastConnectionState = null;
+
 async function loadConnectionStatus() {{
     try {{
         const r = await authedFetch('/api/status/connections');
@@ -498,10 +505,35 @@ async function loadConnectionStatus() {{
         html += '</div>';
 
         document.getElementById('connectionStatus').innerHTML = html;
+        
+        // Show alert if connection state changed
+        const isConnected = embed.connected;
+        if (lastConnectionState !== null && lastConnectionState !== isConnected) {{
+            if (isConnected) {{
+                showToast('Embedding service reconnected!', 'success');
+            }} else {{
+                showToast('Embedding service disconnected - using fallback mode', 'error');
+            }}
+        }}
+        lastConnectionState = isConnected;
+        
+        // Show/hide alert banner
+        const alertEl = document.getElementById('connectionAlert');
+        if (!embed.connected) {{
+            alertEl.classList.remove('hidden');
+            document.getElementById('connectionAlertText').textContent = 
+                'Embedding disconnected - using keyword search fallback';
+        }} else {{
+            alertEl.classList.add('hidden');
+        }}
     }} catch(e) {{
         if (e.message !== 'AUTH_REQUIRED')
             document.getElementById('connectionStatus').innerHTML = '<span class="status-dot error"></span>Error loading status';
     }}
+}}
+
+async function refreshConnection() {{
+    loadConnectionStatus();
 }}
 
 async function searchContext() {{
@@ -583,10 +615,17 @@ async function runSearch() {{
     showSpinner();
 
     try {{
-        const r = await authedFetch('/api/memory/search?query=' + encodeURIComponent(query) + '&limit=' + limit);
+        // Use /search/explain to get score breakdown
+        const r = await authedFetch('/api/memory/search/explain', {{
+            method: 'POST',
+            headers: {{ 'Content-Type': 'application/json' }},
+            body: JSON.stringify({{ query: query, limit: limit }})
+        }});
         if (!r.ok) throw new Error('HTTP ' + r.status);
 
-        const memories = await r.json();
+        const data = await r.json();
+        const memories = data.memories;
+        const explanations = data.explanation;
 
         if (memories.length === 0) {{
             resultsDiv.innerHTML = '<div class="empty-state">No memories found matching "' + escapeHtml(query) + '"</div>';
@@ -594,18 +633,23 @@ async function runSearch() {{
         }}
 
         let html = '<div style="margin-bottom:1rem;padding:0.75rem;background:#0a2a0a;border-radius:6px;border:1px solid #1a3a1a">';
-        html += '<div style="color:#4ade80;font-size:0.85rem">✓ Found ' + memories.length + ' memories</div>';
+        html += '<div style="color:#4ade80;font-size:0.85rem">✓ Found ' + memories.length + ' memories (sorted by recall score)</div>';
         html += '</div>';
 
         html += '<div style="display:flex;flex-direction:column;gap:0.75rem">';
 
-        memories.forEach(m => {{
-            const importanceColor = m.importance >= 0.7 ? '#4ade80' : (m.importance >= 0.4 ? '#fbbf24' : '#666');
-            html += '<div class="item-card" style="border-left:3px solid ' + importanceColor + '">';
+        memories.forEach((m, i) => {{
+            const exp = explanations[i];
+            const score = exp ? exp.total_score : m.importance;
+            const scoreColor = score >= 0.6 ? '#4ade80' : (score >= 0.4 ? '#fbbf24' : '#666');
+            html += '<div class="item-card" style="border-left:3px solid ' + scoreColor + '">';
             html += '<div class="item-meta">';
-            html += '<span class="badge" style="background:' + importanceColor + ';color:#000">' + m.importance.toFixed(2) + '</span>';
+            html += '<span class="badge" style="background:' + scoreColor + ';color:#000">' + (exp ? '⚡' : '') + score.toFixed(2) + '</span>';
             html += '<span class="badge">' + escapeHtml(m.memory_type || '') + '</span>';
             html += '<span class="badge">' + escapeHtml(m.category || '') + '</span>';
+            if (exp) {{
+                html += '<span style="color:#888;font-size:0.7rem;margin-left:0.5rem">sim:' + exp.breakdown.similarity.toFixed(2) + '</span>';
+            }}
             html += '<span style="float:right">' + new Date(m.created_at).toLocaleDateString() + '</span>';
             html += '</div>';
             html += '<div class="item-content" style="margin-top:0.5rem">' + escapeHtml(m.content) + '</div>';
@@ -704,18 +748,6 @@ async function runFlush() {{
         showToast(e.message, 'error');
     }}
 }}
-    }} catch(e) {{
-        hideSpinner();
-        if (e.message === 'AUTH_REQUIRED') {{
-            showToast('Please enter API key to continue', 'error');
-            document.getElementById('authBanner').classList.remove('hidden');
-            return;
-        }}
-        resultsDiv.className = 'message error';
-        resultsDiv.textContent = '❌ Error: ' + e.message;
-        showToast(e.message, 'error');
-    }}
-}}
 
 document.getElementById('searchQuery').addEventListener('keypress', e => {{
     if (e.key === 'Enter') runSearch();
@@ -728,6 +760,9 @@ document.getElementById('contextQuery').addEventListener('keypress', e => {{
 loadStats();
 loadAutoStatus();
 loadConnectionStatus();
+
+// Auto-refresh connection status every 30 seconds
+setInterval(loadConnectionStatus, 30000);
 </script>
 </body></html>"#))
 }

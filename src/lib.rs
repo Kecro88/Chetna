@@ -12,7 +12,7 @@ pub mod config;
 pub mod config_file;
 pub mod scheduler;
 
-pub use db::brain::Brain;
+pub use db::brain::{Brain, RecallWeights};
 pub use config::Config;
 pub use config_file::UserConfig;
 

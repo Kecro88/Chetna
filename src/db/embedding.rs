@@ -54,6 +54,7 @@ pub struct Embedder {
     base_url: String,
     conn: Arc<Mutex<Connection>>,
     dimensions: usize,
+    client: reqwest::Client,
 }
 
 impl Clone for Embedder {
@@ -65,6 +66,7 @@ impl Clone for Embedder {
             base_url: self.base_url.clone(),
             conn: self.conn.clone(),
             dimensions: self.dimensions,
+            client: self.client.clone(),
         }
     }
 }
@@ -85,6 +87,12 @@ impl Embedder {
             _ => 768,
         };
 
+        let client = reqwest::Client::builder()
+            .timeout(std::time::Duration::from_secs(30))
+            .connect_timeout(std::time::Duration::from_secs(10))
+            .build()
+            .expect("Failed to create HTTP client");
+
         Self {
             provider,
             model,
@@ -92,6 +100,7 @@ impl Embedder {
             base_url,
             conn,
             dimensions,
+            client,
         }
     }
 
@@ -154,9 +163,7 @@ impl Embedder {
     }
 
     async fn embed_ollama(&self, text: &str) -> Result<Vec<f32>> {
-        let client = reqwest::Client::new();
-        
-        let response = client
+        let response = self.client
             .post(format!("{}/api/embeddings", self.base_url))
             .json(&serde_json::json!({
                 "model": self.model,
@@ -176,8 +183,6 @@ impl Embedder {
     }
 
     async fn embed_openai(&self, text: &str) -> Result<Vec<f32>> {
-        let client = reqwest::Client::new();
-        
         let (url, auth_header) = match self.provider {
             EmbeddingProvider::OpenAI => (
                 "https://api.openai.com/v1/embeddings",
@@ -190,7 +195,7 @@ impl Embedder {
             _ => return Err(anyhow!("Invalid provider for OpenAI")),
         };
 
-        let response = client
+        let response = self.client
             .post(url)
             .header("Authorization", auth_header)
             .header("Content-Type", "application/json")
@@ -217,8 +222,6 @@ impl Embedder {
     }
 
     async fn embed_google(&self, text: &str) -> Result<Vec<f32>> {
-        let client = reqwest::Client::new();
-        
         let api_key = self.api_key.as_ref().ok_or(anyhow!("Google API key required"))?;
         
         // Google Gemini Embedding API
@@ -258,7 +261,7 @@ impl Embedder {
             },
         };
 
-        let response = client
+        let response = self.client
             .post(&url)
             .header("Content-Type", "application/json")
             .json(&request)
@@ -273,6 +276,22 @@ impl Embedder {
 
         let result: GoogleResponse = response.json().await?;
         Ok(result.embedding.values)
+    }
+
+    /// Health check - verifies if the embedding service is reachable
+    pub async fn health_check(&self) -> bool {
+        let result = self.client
+            .get(format!("{}/api/tags", self.base_url))
+            .send()
+            .await;
+        
+        match result {
+            Ok(resp) => resp.status().is_success(),
+            Err(e) => {
+                tracing::warn!("Embedder health check failed: {}", e);
+                false
+            }
+        }
     }
 
     fn hash_content(&self, content: &str) -> String {

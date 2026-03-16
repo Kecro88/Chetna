@@ -142,6 +142,53 @@ pub struct CategoryCount {
     pub count: i64,
 }
 
+#[derive(Debug, Clone, Serialize, Deserialize)]
+pub struct RecallWeights {
+    pub similarity: f32,
+    pub importance: f32,
+    pub recency: f32,
+    pub access_frequency: f32,
+    pub emotional: f32,
+}
+
+impl Default for RecallWeights {
+    fn default() -> Self {
+        Self {
+            similarity: 0.40,
+            importance: 0.25,
+            recency: 0.15,
+            access_frequency: 0.10,
+            emotional: 0.10,
+        }
+    }
+}
+
+#[derive(Debug, Clone, Serialize, Deserialize)]
+pub struct ScoreBreakdown {
+    pub similarity: f32,
+    pub importance: f32,
+    pub recency: f32,
+    pub access_frequency: f32,
+    pub emotional: f32,
+}
+
+#[derive(Debug, Clone, Serialize, Deserialize)]
+pub struct RecallFactors {
+    pub is_pinned: bool,
+    pub hours_old: i64,
+    pub access_count: i64,
+    pub memory_type: String,
+}
+
+#[derive(Debug, Clone, Serialize, Deserialize)]
+pub struct RecallScoreResult {
+    pub memory: Memory,
+    pub total_score: f32,
+    pub breakdown: ScoreBreakdown,
+    pub factors: RecallFactors,
+    pub weights_used: RecallWeights,
+}
+
 // ==================== DATA STRUCTURES ====================
 
 #[derive(Debug, Clone, Serialize, Deserialize)]
@@ -226,6 +273,14 @@ pub struct Brain {
     conn: Arc<Mutex<Connection>>,
     embedder: Option<Embedder>,
     config: std::sync::Mutex<Option<crate::config::Config>>,
+    connection_state: std::sync::Arc<tokio::sync::RwLock<ConnectionState>>,
+}
+
+#[derive(Debug, Clone, Default)]
+pub struct ConnectionState {
+    pub embedding_connected: bool,
+    pub last_check: Option<chrono::DateTime<chrono::Utc>>,
+    pub consecutive_failures: u32,
 }
 
 impl Brain {
@@ -268,12 +323,57 @@ impl Brain {
             info!("Embeddings enabled");
         }
 
-        Ok(Self { conn, embedder, config: std::sync::Mutex::new(config) })
+        Ok(Self { 
+            conn, 
+            embedder, 
+            config: std::sync::Mutex::new(config),
+            connection_state: std::sync::Arc::new(tokio::sync::RwLock::new(ConnectionState::default())),
+        })
     }
 
     /// Check if embedder is available
     pub fn has_embedder(&self) -> bool {
         self.embedder.is_some()
+    }
+
+    /// Check embedder health - returns (is_connected, error_message)
+    pub async fn check_embedder_health(&self) -> (bool, Option<String>) {
+        match &self.embedder {
+            Some(emb) => {
+                match emb.health_check().await {
+                    true => (true, None),
+                    false => (false, Some("Embedder not reachable".to_string())),
+                }
+            }
+            None => (false, Some("No embedder configured".to_string())),
+        }
+    }
+
+    /// Update connection state with health check result
+    pub async fn update_connection_state(&self, is_connected: bool) {
+        let mut state = self.connection_state.write().await;
+        state.last_check = Some(chrono::Utc::now());
+        
+        if is_connected {
+            state.consecutive_failures = 0;
+            state.embedding_connected = true;
+        } else {
+            state.consecutive_failures += 1;
+            if state.consecutive_failures >= 3 {
+                state.embedding_connected = false;
+            }
+        }
+    }
+
+    /// Get current connection state
+    pub async fn get_connection_state(&self) -> ConnectionState {
+        self.connection_state.read().await.clone()
+    }
+
+    /// Check if circuit breaker is open (too many failures)
+    pub async fn is_circuit_breaker_open(&self) -> bool {
+        let state = self.connection_state.read().await;
+        state.consecutive_failures >= 3
     }
 
     /// Helper function to convert a vector of f32 to a blob (Vec<u8>)
@@ -388,50 +488,116 @@ impl Brain {
         }).await??)
     }
 
-    /// Human-like memory recall scoring
+    /// Human-like memory recall scoring with detailed breakdown
     /// Combines: Similarity + Importance + Recency + Access Frequency + Emotional Weight
-    fn calculate_recall_score(memory: &Memory, similarity: f32, now: &chrono::DateTime<chrono::Utc>) -> f32 {
-        // 1. SIMILARITY (40%) - How relevant to current query
-        // Without similarity, we're just retrieving, not searching
-        let similarity_weight = 0.40;
+    fn calculate_recall_score(memory: &Memory, similarity: f32, now: &chrono::DateTime<chrono::Utc>) -> RecallScoreResult {
+        let weights = RecallWeights::default();
         
-        // 2. IMPORTANCE (25%) - Critical memories stick longer
-        // Pinned memories get a boost
-        let importance_boost = if memory.is_pinned { 1.0 } else { memory.importance as f32 };
-        let importance_weight = 0.25;
+        // 1. SIMILARITY - How relevant to current query
+        let similarity_raw = similarity;
+        let similarity_contribution = similarity_raw * weights.similarity;
         
-        // 3. RECENCY (15%) - Recent memories are easier to recall
-        // Decay over 30 days (720 hours)
+        // 2. IMPORTANCE - Critical memories stick longer
+        let importance_raw = if memory.is_pinned { 1.0 } else { memory.importance as f32 };
+        let importance_contribution = importance_raw * weights.importance;
+        
+        // 3. RECENCY - Recent memories are easier to recall
         let created = chrono::DateTime::parse_from_rfc3339(&memory.created_at)
             .map(|dt| dt.with_timezone(&chrono::Utc))
             .unwrap_or(*now);
         let hours_since_creation = (*now - created).num_hours() as f32;
-        let recency_score = (-hours_since_creation / 720.0).exp().max(0.1);
-        let recency_weight = 0.15;
+        let recency_raw = (-hours_since_creation / 720.0).exp().max(0.1);
+        let recency_contribution = recency_raw * weights.recency;
         
-        // 4. ACCESS FREQUENCY (10%) - Frequently accessed = important
-        // Diminishing returns after 10 accesses
-        let access_score = (memory.access_count as f32 / 10.0).sqrt().min(1.0);
-        let access_weight = 0.10;
+        // 4. ACCESS FREQUENCY - Frequently accessed = important
+        let access_raw = (memory.access_count as f32 / 10.0).sqrt().min(1.0);
+        let access_contribution = access_raw * weights.access_frequency;
         
-        // 5. EMOTIONAL WEIGHT (10%) - Emotional memories stick better
-        // Both positive and negative emotions enhance recall
-        let emotional_intensity = memory.emotional_tone.abs() as f32;
-        let emotional_weight = 0.10;
+        // 5. EMOTIONAL - Emotional memories stick better
+        let emotional_raw = memory.emotional_tone.abs() as f32;
+        let emotional_contribution = emotional_raw * weights.emotional;
         
         // Combined score
-        let score = (similarity * similarity_weight)
-            + (importance_boost * importance_weight)
-            + (recency_score * recency_weight)
-            + (access_score * access_weight)
-            + (emotional_intensity * emotional_weight);
+        let total_score = similarity_contribution 
+            + importance_contribution 
+            + recency_contribution 
+            + access_contribution 
+            + emotional_contribution;
         
-        score
+        RecallScoreResult {
+            memory: memory.clone(),
+            total_score,
+            breakdown: ScoreBreakdown {
+                similarity: similarity_contribution,
+                importance: importance_contribution,
+                recency: recency_contribution,
+                access_frequency: access_contribution,
+                emotional: emotional_contribution,
+            },
+            factors: RecallFactors {
+                is_pinned: memory.is_pinned,
+                hours_old: hours_since_creation as i64,
+                access_count: memory.access_count,
+                memory_type: memory.memory_type.clone(),
+            },
+            weights_used: weights,
+        }
+    }
+
+    /// Calculate recall score with custom weights
+    fn calculate_recall_score_with_weights(memory: &Memory, similarity: f32, now: &chrono::DateTime<chrono::Utc>, weights: &RecallWeights) -> RecallScoreResult {
+        // 1. SIMILARITY
+        let similarity_contribution = similarity * weights.similarity;
+        
+        // 2. IMPORTANCE
+        let importance_raw = if memory.is_pinned { 1.0 } else { memory.importance as f32 };
+        let importance_contribution = importance_raw * weights.importance;
+        
+        // 3. RECENCY
+        let created = chrono::DateTime::parse_from_rfc3339(&memory.created_at)
+            .map(|dt| dt.with_timezone(&chrono::Utc))
+            .unwrap_or(*now);
+        let hours_since_creation = (*now - created).num_hours() as f32;
+        let recency_raw = (-hours_since_creation / 720.0).exp().max(0.1);
+        let recency_contribution = recency_raw * weights.recency;
+        
+        // 4. ACCESS FREQUENCY
+        let access_raw = (memory.access_count as f32 / 10.0).sqrt().min(1.0);
+        let access_contribution = access_raw * weights.access_frequency;
+        
+        // 5. EMOTIONAL
+        let emotional_raw = memory.emotional_tone.abs() as f32;
+        let emotional_contribution = emotional_raw * weights.emotional;
+        
+        let total_score = similarity_contribution 
+            + importance_contribution 
+            + recency_contribution 
+            + access_contribution 
+            + emotional_contribution;
+        
+        RecallScoreResult {
+            memory: memory.clone(),
+            total_score,
+            breakdown: ScoreBreakdown {
+                similarity: similarity_contribution,
+                importance: importance_contribution,
+                recency: recency_contribution,
+                access_frequency: access_contribution,
+                emotional: emotional_contribution,
+            },
+            factors: RecallFactors {
+                is_pinned: memory.is_pinned,
+                hours_old: hours_since_creation as i64,
+                access_count: memory.access_count,
+                memory_type: memory.memory_type.clone(),
+            },
+            weights_used: weights.clone(),
+        }
     }
 
     /// Semantic search using embeddings - finds memories with similar meaning
     /// Uses batch processing to prevent OOM with large datasets
-    pub async fn semantic_search(&self, query: &str, limit: i64, min_similarity: f32) -> Result<Vec<Memory>> {
+    pub async fn semantic_search(&self, query: &str, limit: i64, _min_similarity: f32) -> Result<Vec<Memory>> {
         let limit = limit.min(MAX_SEMANTIC_SEARCH_RESULTS);
         
         let query_embedding = match &self.embedder {
@@ -465,8 +631,8 @@ impl Brain {
                             return None;
                         }
                         
-                        let recall_score = Self::calculate_recall_score(&mem, similarity, &now);
-                        return Some((mem, recall_score));
+                        let recall_result = Self::calculate_recall_score(&mem, similarity, &now);
+                        return Some((recall_result.memory, recall_result.total_score));
                     }
                     None
                 })
@@ -484,6 +650,72 @@ impl Brain {
         all_scored.sort_by(|a, b| b.1.partial_cmp(&a.1).unwrap_or(std::cmp::Ordering::Equal));
 
         Ok(all_scored.into_iter().take(limit as usize).map(|(m, _)| m).collect())
+    }
+
+    /// Semantic search with full explanation - returns score breakdown for each memory
+    /// Optionally accepts custom recall weights
+    pub async fn semantic_search_with_explanation(&self, query: &str, limit: i64, min_similarity: f32, custom_weights: Option<RecallWeights>) -> Result<Vec<RecallScoreResult>> {
+        let limit = limit.min(MAX_SEMANTIC_SEARCH_RESULTS);
+        let weights = custom_weights.unwrap_or_default();
+        
+        let query_embedding = match &self.embedder {
+            Some(emb) => emb.embed(query).await?,
+            None => {
+                // For keyword search, return results with default similarity
+                let memories = self.keyword_search(query, limit).await?;
+                let now = chrono::Utc::now();
+                return Ok(memories.into_iter()
+                    .map(|m| Self::calculate_recall_score_with_weights(&m, 0.5, &now, &weights))
+                    .take(limit as usize)
+                    .collect());
+            }
+        };
+
+        let query_vector = query_embedding.vector;
+        let now = chrono::Utc::now();
+
+        const BATCH_SIZE: i64 = 1000;
+        const MAX_TOTAL: i64 = 10000;
+        
+        let mut all_scored: Vec<RecallScoreResult> = Vec::new();
+        let mut offset = 0;
+        
+        while offset < MAX_TOTAL {
+            let batch = self.list_memories_with_embeddings_paginated_offset(BATCH_SIZE, offset).await?;
+            if batch.is_empty() {
+                break;
+            }
+            
+            let scored_batch: Vec<RecallScoreResult> = batch
+                .into_iter()
+                .filter_map(|mem| {
+                    if let Some(ref emb) = mem.embedding {
+                        let similarity = Embedder::cosine_similarity(&query_vector, emb);
+                        
+                        // Only filter if similarity is extremely low
+                        if similarity < min_similarity {
+                            return None;
+                        }
+                        
+                        let recall_result = Self::calculate_recall_score_with_weights(&mem, similarity, &now, &weights);
+                        return Some(recall_result);
+                    }
+                    None
+                })
+                .collect();
+            
+            all_scored.extend(scored_batch);
+            
+            if all_scored.len() >= (limit as usize) * 2 {
+                break;
+            }
+            
+            offset += BATCH_SIZE;
+        }
+
+        all_scored.sort_by(|a, b| b.total_score.partial_cmp(&a.total_score).unwrap_or(std::cmp::Ordering::Equal));
+
+        Ok(all_scored.into_iter().take(limit as usize).collect())
     }
 
     /// Find related memories - memories that are semantically similar to a given memory

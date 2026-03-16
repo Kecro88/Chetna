@@ -6,7 +6,7 @@ use axum::{
 };
 use std::sync::Arc;
 use serde::{Deserialize, Serialize};
-use crate::{Brain, config_file::UserConfig};
+use crate::{Brain, config_file::UserConfig, db::brain::RecallWeights};
 use tracing::error;
 
 const MAX_CONTENT_LENGTH: usize = 50_000;
@@ -26,6 +26,7 @@ pub fn router(_brain: Arc<Brain>) -> Router<(Arc<Brain>, Arc<tokio::sync::RwLock
         .route("/:id", get(get_memory).delete(delete_memory).patch(update_memory))
         .route("/search", get(search_memories).post(search_memories_post))
         .route("/search/semantic", get(semantic_search))
+        .route("/search/explain", get(search_explain).post(search_explain_post))
         .route("/related/:id", get(get_related_memories))
         .route("/prune", post(prune_memories))
         .route("/context", post(build_context))
@@ -443,6 +444,169 @@ async fn semantic_search(
         last_ranked: m.last_ranked,
         rank_source: m.rank_source,
     }).collect()))
+}
+
+#[derive(Debug, Serialize, Deserialize)]
+pub struct SearchExplainRequest {
+    pub query: String,
+    pub limit: Option<i64>,
+    pub min_similarity: Option<f32>,
+    pub weights: Option<RecallWeights>,
+}
+
+#[derive(Debug, Serialize, Deserialize)]
+pub struct SearchExplainResponse {
+    pub memories: Vec<MemoryResponse>,
+    pub explanation: Vec<RecallExplanation>,
+}
+
+#[derive(Debug, Serialize, Deserialize)]
+pub struct RecallExplanation {
+    pub memory_id: String,
+    pub total_score: f32,
+    pub breakdown: ScoreBreakdownResponse,
+    pub factors: FactorsResponse,
+    pub weights_used: WeightsResponse,
+}
+
+#[derive(Debug, Serialize, Deserialize)]
+pub struct ScoreBreakdownResponse {
+    pub similarity: f32,
+    pub importance: f32,
+    pub recency: f32,
+    pub access_frequency: f32,
+    pub emotional: f32,
+}
+
+#[derive(Debug, Serialize, Deserialize)]
+pub struct FactorsResponse {
+    pub is_pinned: bool,
+    pub hours_old: i64,
+    pub access_count: i64,
+    pub memory_type: String,
+}
+
+#[derive(Debug, Serialize, Deserialize)]
+pub struct WeightsResponse {
+    pub similarity: f32,
+    pub importance: f32,
+    pub recency: f32,
+    pub access_frequency: f32,
+    pub emotional: f32,
+}
+
+async fn search_explain(
+    State((brain, _)): State<(Arc<Brain>, Arc<tokio::sync::RwLock<UserConfig>>)>,
+    Query(params): Query<SearchExplainRequest>,
+) -> Result<Json<SearchExplainResponse>, StatusCode> {
+    let limit = params.limit.unwrap_or(20);
+    let min_sim = params.min_similarity.unwrap_or(0.1);  // Lowered from 0.3 - qwen3-embedding produces lower similarity scores
+
+    let results = brain.semantic_search_with_explanation(&params.query, limit, min_sim, params.weights).await.map_err(map_err)?;
+
+    let memories: Vec<MemoryResponse> = results.iter().map(|r| MemoryResponse {
+        id: r.memory.id.clone(),
+        content: r.memory.content.clone(),
+        importance: r.memory.importance,
+        emotional_tone: r.memory.emotional_tone,
+        arousal: r.memory.arousal,
+        tags: r.memory.tags.clone(),
+        memory_type: r.memory.memory_type.clone(),
+        category: r.memory.category.clone(),
+        embedding_model: r.memory.embedding_model.clone(),
+        access_count: r.memory.access_count,
+        created_at: r.memory.created_at.clone(),
+        updated_at: r.memory.updated_at.clone(),
+        consolidated: r.memory.consolidated,
+        is_pinned: r.memory.is_pinned,
+        memory_category: r.memory.memory_category.clone(),
+        last_ranked: r.memory.last_ranked.clone(),
+        rank_source: r.memory.rank_source.clone(),
+    }).collect();
+
+    let explanation: Vec<RecallExplanation> = results.iter().map(|r| RecallExplanation {
+        memory_id: r.memory.id.clone(),
+        total_score: r.total_score,
+        breakdown: ScoreBreakdownResponse {
+            similarity: r.breakdown.similarity,
+            importance: r.breakdown.importance,
+            recency: r.breakdown.recency,
+            access_frequency: r.breakdown.access_frequency,
+            emotional: r.breakdown.emotional,
+        },
+        factors: FactorsResponse {
+            is_pinned: r.factors.is_pinned,
+            hours_old: r.factors.hours_old,
+            access_count: r.factors.access_count,
+            memory_type: r.factors.memory_type.clone(),
+        },
+        weights_used: WeightsResponse {
+            similarity: r.weights_used.similarity,
+            importance: r.weights_used.importance,
+            recency: r.weights_used.recency,
+            access_frequency: r.weights_used.access_frequency,
+            emotional: r.weights_used.emotional,
+        },
+    }).collect();
+
+    Ok(Json(SearchExplainResponse { memories, explanation }))
+}
+
+async fn search_explain_post(
+    State((brain, _)): State<(Arc<Brain>, Arc<tokio::sync::RwLock<UserConfig>>)>,
+    Json(req): Json<SearchExplainRequest>,
+) -> Result<Json<SearchExplainResponse>, StatusCode> {
+    let limit = req.limit.unwrap_or(20);
+    let min_sim = req.min_similarity.unwrap_or(0.1);  // Lowered from 0.3 - qwen3-embedding produces lower similarity scores
+
+    let results = brain.semantic_search_with_explanation(&req.query, limit, min_sim, req.weights).await.map_err(|_| StatusCode::INTERNAL_SERVER_ERROR)?;
+
+    let memories: Vec<MemoryResponse> = results.iter().map(|r| MemoryResponse {
+        id: r.memory.id.clone(),
+        content: r.memory.content.clone(),
+        importance: r.memory.importance,
+        emotional_tone: r.memory.emotional_tone,
+        arousal: r.memory.arousal,
+        tags: r.memory.tags.clone(),
+        memory_type: r.memory.memory_type.clone(),
+        category: r.memory.category.clone(),
+        embedding_model: r.memory.embedding_model.clone(),
+        access_count: r.memory.access_count,
+        created_at: r.memory.created_at.clone(),
+        updated_at: r.memory.updated_at.clone(),
+        consolidated: r.memory.consolidated,
+        is_pinned: r.memory.is_pinned,
+        memory_category: r.memory.memory_category.clone(),
+        last_ranked: r.memory.last_ranked.clone(),
+        rank_source: r.memory.rank_source.clone(),
+    }).collect();
+
+    let explanation: Vec<RecallExplanation> = results.iter().map(|r| RecallExplanation {
+        memory_id: r.memory.id.clone(),
+        total_score: r.total_score,
+        breakdown: ScoreBreakdownResponse {
+            similarity: r.breakdown.similarity,
+            importance: r.breakdown.importance,
+            recency: r.breakdown.recency,
+            access_frequency: r.breakdown.access_frequency,
+            emotional: r.breakdown.emotional,
+        },
+        factors: FactorsResponse {
+            is_pinned: r.factors.is_pinned,
+            hours_old: r.factors.hours_old,
+            access_count: r.factors.access_count,
+            memory_type: r.factors.memory_type.clone(),
+        },
+        weights_used: WeightsResponse {
+            similarity: r.weights_used.similarity,
+            importance: r.weights_used.importance,
+            recency: r.weights_used.recency,
+            access_frequency: r.weights_used.access_frequency,
+            emotional: r.weights_used.emotional,
+        },
+    }).collect();
+
+    Ok(Json(SearchExplainResponse { memories, explanation }))
 }
 
 async fn get_related_memories(
