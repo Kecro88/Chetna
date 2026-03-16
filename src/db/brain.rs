@@ -502,7 +502,8 @@ impl Brain {
                     if let Some(ref emb) = mem.embedding {
                         let similarity = Embedder::cosine_similarity(&query_vector, emb);
                         
-                        if similarity < min_similarity * 0.5 {
+                        // Only filter if similarity is extremely low
+                        if similarity < 0.2 {
                             return None;
                         }
                         

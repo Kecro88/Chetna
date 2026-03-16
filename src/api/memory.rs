@@ -420,7 +420,7 @@ async fn semantic_search(
     Query(params): Query<SearchRequest>,
 ) -> Result<Json<Vec<MemoryResponse>>, StatusCode> {
     let limit = params.limit.unwrap_or(20);
-    let min_sim = params.min_similarity.unwrap_or(0.7);
+    let min_sim = params.min_similarity.unwrap_or(0.5);
 
     let memories = brain.semantic_search(&params.query, limit, min_sim).await.map_err(map_err)?;
 
