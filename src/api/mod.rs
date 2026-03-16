@@ -27,10 +27,6 @@ pub fn create_router(
         .route("/api/config/embedding/test", post(test_embedding_handler))
         .route("/api/config/llm/test", post(test_llm_connection))
         .route("/api/config/llm/set", post(set_llm_handler))
-        .route("/api/config/consolidation/set", post(set_consolidation_settings))
-        .route("/api/config/consolidation/status", get(consolidation_status))
-        .route("/api/memory/consolidate", post(manual_consolidate))
-        .route("/api/memory/synthesize", post(synthesize_memories))
         .route("/api/memory/decay", post(run_decay))
         .route("/api/memory/flush", post(flush_low_importance))
         .route("/api/status/connections", get(connection_status))
@@ -200,7 +196,6 @@ async fn capabilities(
         "version": "0.1.0",
         "features": {
             "semantic_search": embedding_connected,
-            "memory_synthesis": llm_connected,
             "context_building": embedding_connected,
             "mcp_tools": true,
             "batch_operations": true,
@@ -225,7 +220,6 @@ async fn capabilities(
             "memories": "/api/memory",
             "search": "/api/memory/search",
             "context": "/api/memory/context",
-            "synthesize": "/api/memory/synthesize",
             "stats": "/api/stats",
             "mcp": "/mcp",
         }
@@ -241,7 +235,6 @@ async fn get_user_config(
         "embedding_model": config.embedding_model,
         "llm_base_url": config.llm_base_url,
         "llm_model": config.llm_model,
-        "consolidation_interval_hours": config.consolidation_interval_hours,
         "auto_decay_enabled": config.auto_decay_enabled,
         "auto_flush_enabled": config.auto_flush_enabled,
         "min_importance_threshold": config.min_importance_threshold,
@@ -265,9 +258,6 @@ async fn set_user_config(
     }
     if let Some(model) = req.get("llm_model").and_then(|v| v.as_str()) {
         config.llm_model = Some(model.to_string());
-    }
-    if let Some(interval) = req.get("consolidation_interval_hours").and_then(|v| v.as_i64()) {
-        config.consolidation_interval_hours = Some(interval as i32);
     }
     if let Some(enabled) = req.get("auto_decay_enabled").and_then(|v| v.as_bool()) {
         config.auto_decay_enabled = Some(enabled);
@@ -594,118 +584,6 @@ async fn set_llm_handler(
         "model": model,
         "base_url": base_url
     }))
-}
-
-async fn set_consolidation_settings(
-    State((_, user_config)): State<(Arc<Brain>, Arc<tokio::sync::RwLock<UserConfig>>)>,
-    Json(req): Json<serde_json::Value>,
-) -> axum::Json<serde_json::Value> {
-    let interval = req.get("interval_hours").and_then(|i| i.as_i64()).unwrap_or(6);
-    let auto_decay = req.get("auto_decay_enabled").and_then(|b| b.as_bool()).unwrap_or(true);
-    let auto_flush = req.get("auto_flush_enabled").and_then(|b| b.as_bool()).unwrap_or(true);
-    let threshold = req.get("min_importance_threshold").and_then(|t| t.as_f64()).unwrap_or(0.1);
-
-    // Update user config
-    let mut config = user_config.write().await;
-    config.consolidation_interval_hours = Some(interval as i32);
-    config.auto_decay_enabled = Some(auto_decay);
-    config.auto_flush_enabled = Some(auto_flush);
-    config.min_importance_threshold = Some(threshold);
-
-    if let Err(e) = config.save() {
-        return axum::Json(serde_json::json!({
-            "success": false,
-            "message": format!("Failed to save configuration: {}", e)
-        }));
-    }
-
-    // Sync to .env
-    if let Err(e) = crate::config_file::sync_to_env(&config) {
-        tracing::warn!("Failed to sync to .env: {}", e);
-    }
-
-    axum::Json(serde_json::json!({
-        "success": true,
-        "message": "Consolidation settings saved. Restart to apply changes.",
-        "settings": {
-            "consolidation_interval_hours": interval,
-            "auto_decay_enabled": auto_decay,
-            "auto_flush_enabled": auto_flush,
-            "min_importance_threshold": threshold
-        }
-    }))
-}
-
-async fn consolidation_status(
-    State((_, user_config)): State<(Arc<Brain>, Arc<tokio::sync::RwLock<UserConfig>>)>,
-) -> axum::Json<serde_json::Value> {
-    let config = user_config.read().await;
-    axum::Json(serde_json::json!({
-        "consolidation_interval_hours": config.consolidation_interval_hours.unwrap_or(6),
-        "auto_decay_enabled": config.auto_decay_enabled.unwrap_or(true),
-        "auto_flush_enabled": config.auto_flush_enabled.unwrap_or(true),
-        "min_importance_threshold": config.min_importance_threshold.unwrap_or(0.1),
-        "llm_configured": config.llm_model.is_some(),
-        "llm_model": config.llm_model.clone().unwrap_or_else(|| "Not configured".to_string()),
-        "llm_base_url": config.llm_base_url.clone().unwrap_or_else(|| "http://localhost:11434".to_string()),
-    }))
-}
-
-async fn manual_consolidate(
-    State((brain, _)): State<(Arc<Brain>, Arc<tokio::sync::RwLock<UserConfig>>)>,
-    Json(req): Json<serde_json::Value>,
-) -> axum::Json<serde_json::Value> {
-    let limit = req.get("limit").and_then(|l| l.as_i64()).unwrap_or(100);
-
-    match brain.consolidate_memories_llm(limit).await {
-        Ok(result) => axum::Json(serde_json::json!({
-            "success": true,
-            "memories_processed": result.0,
-            "memories_updated": result.1,
-            "message": format!("Processed {} memories, updated importance for {} using LLM", result.0, result.1)
-        })),
-        Err(e) => axum::Json(serde_json::json!({
-            "success": false,
-            "message": format!("Error: {}", e)
-        }))
-    }
-}
-
-#[derive(Deserialize)]
-struct SynthesizeRequest {
-    topic: Option<String>,
-    limit: Option<usize>,
-}
-
-async fn synthesize_memories(
-    State((brain, _)): State<(Arc<Brain>, Arc<tokio::sync::RwLock<UserConfig>>)>,
-    Json(req): Json<SynthesizeRequest>,
-) -> axum::Json<serde_json::Value> {
-    let limit = req.limit.unwrap_or(10);
-    
-    match brain.synthesize_memories(req.topic.as_deref(), limit).await {
-        Ok(result) => {
-            let has_error = result.warnings.iter().any(|w| 
-                w.contains("failed") || w.contains("error") || w.contains("not configured")
-            );
-            axum::Json(serde_json::json!({
-                "success": result.syntheses_created > 0 && !has_error,
-                "fragments_analyzed": result.fragments_analyzed,
-                "syntheses_created": result.syntheses_created,
-                "syntheses": result.syntheses,
-                "warnings": result.warnings,
-                "message": if result.syntheses_created > 0 {
-                    format!("Created {} synthesis from {} fragments", result.syntheses_created, result.fragments_analyzed)
-                } else {
-                    result.warnings.first().cloned().unwrap_or_else(|| "No synthesis created".to_string())
-                }
-            }))
-        },
-        Err(e) => axum::Json(serde_json::json!({
-            "success": false,
-            "message": format!("Error: {}", e)
-        }))
-    }
 }
 
 async fn run_decay(

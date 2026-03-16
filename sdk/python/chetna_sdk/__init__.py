@@ -36,7 +36,6 @@ class Capabilities:
     semantic_search: bool
     context_building: bool
     mcp_enabled: bool
-    synthesis: bool
     embedding_model: str
     llm_model: str
 
@@ -86,12 +85,11 @@ class Chetna:
                 semantic_search=features.get("semantic_search", False),
                 context_building=features.get("context_building", False),
                 mcp_enabled=features.get("mcp_tools", False),
-                synthesis=features.get("memory_synthesis", False),
                 embedding_model=models.get("embedding", {}).get("model", "unknown"),
                 llm_model=models.get("llm", {}).get("model", "unknown")
             )
         except:
-            self._capabilities = Capabilities(False, False, False, False, "unknown", "unknown")
+            self._capabilities = Capabilities(False, False, False, "unknown", "unknown")
         return self._capabilities
     
     def remember(self, content: str, importance: float = 0.7, 
@@ -142,13 +140,6 @@ class Chetna:
         """Unpin memory"""
         resp = requests.delete(f"{self.url}/api/memory/pin/{memory_id}", headers=self._headers(), timeout=10)
         return resp.status_code == 200
-    
-    def synthesize(self, limit: int = 10) -> Dict[str, Any]:
-        """Synthesize memories"""
-        resp = requests.post(f"{self.url}/api/memory/synthesize", 
-                           json={"limit": limit}, headers=self._headers(), timeout=60)
-        resp.raise_for_status()
-        return resp.json()
     
     def stats(self) -> Dict[str, Any]:
         """Get stats"""

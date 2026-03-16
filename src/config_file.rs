@@ -15,7 +15,7 @@ pub struct UserConfig {
     pub embedding_model: Option<String>,
     pub llm_base_url: Option<String>,
     pub llm_model: Option<String>,
-    pub consolidation_interval_hours: Option<i32>,
+    pub maintenance_interval_hours: Option<i32>,
     pub auto_decay_enabled: Option<bool>,
     pub auto_flush_enabled: Option<bool>,
     pub min_importance_threshold: Option<f64>,
@@ -106,11 +106,11 @@ pub fn sync_to_env(config: &UserConfig) -> Result<()> {
                 modified = true;
                 updated_keys.insert("LLM_MODEL");
             }
-        } else if line.starts_with("CONSOLIDATION_INTERVAL=") {
-            if let Some(interval) = config.consolidation_interval_hours {
-                new_content.push_str(&format!("CONSOLIDATION_INTERVAL={}\n", interval));
+        } else if line.starts_with("MAINTENANCE_INTERVAL=") {
+            if let Some(interval) = config.maintenance_interval_hours {
+                new_content.push_str(&format!("MAINTENANCE_INTERVAL={}\n", interval));
                 modified = true;
-                updated_keys.insert("CONSOLIDATION_INTERVAL");
+                updated_keys.insert("MAINTENANCE_INTERVAL");
             }
         } else if line.starts_with("AUTO_DECAY_ENABLED=") {
             if let Some(enabled) = config.auto_decay_enabled {
@@ -165,9 +165,9 @@ pub fn sync_to_env(config: &UserConfig) -> Result<()> {
             new_content.push_str(&format!("LLM_MODEL={}\n", model));
         }
     }
-    if let Some(interval) = config.consolidation_interval_hours {
-        if !updated_keys.contains("CONSOLIDATION_INTERVAL") {
-            new_content.push_str(&format!("CONSOLIDATION_INTERVAL={}\n", interval));
+    if let Some(interval) = config.maintenance_interval_hours {
+        if !updated_keys.contains("MAINTENANCE_INTERVAL") {
+            new_content.push_str(&format!("MAINTENANCE_INTERVAL={}\n", interval));
         }
     }
     if let Some(enabled) = config.auto_decay_enabled {

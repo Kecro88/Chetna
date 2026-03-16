@@ -1,4 +1,4 @@
-//! Background scheduler for memory consolidation and maintenance
+//! Background scheduler for memory maintenance (decay and flush)
 
 use crate::db::brain::Brain;
 use crate::config_file::UserConfig;
@@ -46,14 +46,14 @@ impl Scheduler {
 
         tokio::spawn(async move {
             let user_cfg = user_config.read().await;
-            let mut consolidation_interval_hours: i64 = user_cfg.consolidation_interval_hours.unwrap_or(6) as i64;
+            let mut maintenance_interval_hours: i64 = user_cfg.maintenance_interval_hours.unwrap_or(6) as i64;
             drop(user_cfg);
 
-            info!("📅 Scheduler started with interval: {} hours", consolidation_interval_hours);
+            info!("📅 Scheduler started with interval: {} hours", maintenance_interval_hours);
 
             loop {
-                let interval_duration = if consolidation_interval_hours > 0 {
-                    Duration::from_secs(consolidation_interval_hours as u64 * 3600)
+                let interval_duration = if maintenance_interval_hours > 0 {
+                    Duration::from_secs(maintenance_interval_hours as u64 * 3600)
                 } else {
                     Duration::from_secs(86400)
                 };
@@ -77,30 +77,18 @@ impl Scheduler {
                 }
 
                 let user_cfg = user_config.read().await;
-                consolidation_interval_hours = user_cfg.consolidation_interval_hours.unwrap_or(6) as i64;
+                maintenance_interval_hours = user_cfg.maintenance_interval_hours.unwrap_or(6) as i64;
                 let decay_enabled = user_cfg.auto_decay_enabled.unwrap_or(true);
                 let flush_enabled = user_cfg.auto_flush_enabled.unwrap_or(true);
                 let threshold = user_cfg.min_importance_threshold.unwrap_or(0.1);
-                let llm_configured = user_cfg.llm_model.is_some();
                 drop(user_cfg);
 
-                if consolidation_interval_hours <= 0 {
-                    info!("📅 Scheduler: consolidation disabled, skipping");
+                if maintenance_interval_hours <= 0 {
+                    info!("📅 Scheduler: maintenance disabled, skipping");
                     continue;
                 }
 
-                info!("🔄 Running scheduled consolidation...");
-
-                if llm_configured {
-                    match brain.consolidate_memories_llm(100).await {
-                        Ok((processed, updated)) => {
-                            info!("   LLM consolidation: processed={}, updated={}", processed, updated);
-                        }
-                        Err(e) => {
-                            warn!("   LLM consolidation failed: {}", e);
-                        }
-                    }
-                }
+                info!("🔄 Running scheduled maintenance...");
 
                 if decay_enabled {
                     match brain.apply_decay_formula().await {

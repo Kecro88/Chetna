@@ -72,7 +72,6 @@ class Capabilities:
     context_building: bool
     mcp_tools: bool
     batch_operations: bool
-    memory_synthesis: bool
     pinning: bool
     categories: bool
     emotional_memory: bool
@@ -138,7 +137,6 @@ class Chetna:
                 context_building=features.get("context_building", False),
                 mcp_tools=features.get("mcp_tools", True),
                 batch_operations=features.get("batch_operations", True),
-                memory_synthesis=features.get("memory_synthesis", False),
                 pinning=features.get("pinning", True),
                 categories=features.get("categories", True),
                 emotional_memory=features.get("emotional_memory", True),
@@ -151,7 +149,6 @@ class Chetna:
                 context_building=False,
                 mcp_tools=False,
                 batch_operations=False,
-                memory_synthesis=False,
                 pinning=False,
                 categories=False,
                 emotional_memory=False
@@ -644,35 +641,6 @@ class Chetna:
         return resp.status_code == 200
     
     # ==================== ADVANCED OPERATIONS ====================
-    
-    def synthesize(self, topic: Optional[str] = None, limit: int = 10) -> Dict[str, Any]:
-        """
-        Synthesize fragmented memories into insights.
-        
-        Usage:
-            result = memory.synthesize(limit=10)
-            for s in result["syntheses"]:
-                print(f"Insight: {s['content']}")
-        """
-        data = {"limit": limit}
-        if topic:
-            data["topic"] = topic
-        
-        return self._handle_response(requests.post(
-            f"{self.url}/api/memory/synthesize",
-            json=data,
-            headers=self._headers(),
-            timeout=120
-        ))
-    
-    def consolidate(self, limit: int = 100) -> Dict[str, Any]:
-        """Manually trigger memory consolidation"""
-        return self._handle_response(requests.post(
-            f"{self.url}/api/memory/consolidate",
-            json={"limit": limit},
-            headers=self._headers(),
-            timeout=120
-        ))
     
     def decay(self) -> Dict[str, Any]:
         """Apply Ebbinghaus decay formula to memories"""

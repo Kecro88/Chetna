@@ -348,14 +348,6 @@ Get memory system statistics.
 
 ---
 
-#### consolidate_run
-
-Run memory consolidation.
-
-**Parameters:** None
-
----
-
 #### prune_run
 
 Prune old low-importance memories.

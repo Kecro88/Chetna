@@ -401,11 +401,10 @@ async fn dashboard() -> Html<String> {
         </p>
         <div id="autoStatus" style="margin-bottom:1rem;padding:0.5rem;background:#1a1a1a;border-radius:6px;font-size:0.85rem;display:none"></div>
         <div class="toolbar">
-            <button class="btn btn-primary" onclick="runSynthesize()">🧠 Synthesize Memories</button>
             <button class="btn" onclick="runDecay()">📉 Apply Decay Now</button>
             <button class="btn" onclick="runFlush()">🗑️ Flush Low Importance</button>
         </div>
-        <div id="consolidateResults" class="message" style="display:none"></div>
+        <div id="maintenanceResults" class="message" style="display:none"></div>
     </div>
 
     <div class="card">
@@ -461,7 +460,7 @@ async function loadStats() {{
 
 async function loadAutoStatus() {{
     try {{
-        const r = await authedFetch('/api/config/consolidation/status');
+        const r = await authedFetch('/api/config/user');
         const d = await r.json();
 
         const statusText = [];
@@ -634,62 +633,8 @@ function escapeHtml(t) {{
     return d.innerHTML;
 }}
 
-async function runSynthesize() {{
-    const resultsDiv = document.getElementById('consolidateResults');
-    resultsDiv.style.display = 'block';
-    resultsDiv.className = 'message';
-    resultsDiv.innerHTML = '<span class="loading-spinner"></span> Analyzing memories and synthesizing insights (this may take a while)...';
-    showSpinner();
-
-    try {{
-        const r = await authedFetch('/api/memory/synthesize', {{
-            method: 'POST',
-            headers: {{ 'Content-Type': 'application/json' }},
-            body: JSON.stringify({{ limit: 10 }})
-        }});
-
-        const data = await r.json();
-        hideSpinner();
-
-        if (data.success) {{
-            resultsDiv.className = 'message success';
-            let html = '✅ ' + escapeHtml(data.message);
-            if (data.syntheses && data.syntheses.length > 0) {{
-                html += '<div style="margin-top:0.75rem;padding:0.75rem;background:#0a1a2a;border-radius:6px;border:1px solid #1a2a3a">';
-                html += '<div style="color:#60a5fa;font-size:0.85rem;margin-bottom:0.5rem">📝 Created Insights:</div>';
-                data.syntheses.forEach((s, i) => {{
-                    html += '<div style="color:#ddd;font-size:0.85rem;margin-bottom:0.5rem;padding:0.5rem;background:#0a0a0a;border-radius:4px">';
-                    html += '<strong>' + (i+1) + '. ' + escapeHtml(s.content.substring(0, 100)) + '</strong>';
-                    html += '<br><span style="color:#666;font-size:0.75rem">Importance: ' + s.importance.toFixed(2) + '</span>';
-                    html += '</div>';
-                }});
-                html += '</div>';
-            }}
-            resultsDiv.innerHTML = html;
-            showToast('Synthesis complete: ' + data.syntheses_created + ' insights created', 'success');
-        }} else {{
-            resultsDiv.className = 'message error';
-            resultsDiv.innerHTML = '❌ ' + escapeHtml(data.message);
-            if (data.warnings && data.warnings.length > 0) {{
-                resultsDiv.innerHTML += '<div style="margin-top:0.5rem;color:#fbbf24;font-size:0.8rem">' + data.warnings.map(w => escapeHtml(w)).join('<br>') + '</div>';
-            }}
-            showToast(data.message, 'error');
-        }}
-    }} catch(e) {{
-        hideSpinner();
-        if (e.message === 'AUTH_REQUIRED') {{
-            showToast('Please enter API key to continue', 'error');
-            document.getElementById('authBanner').classList.remove('hidden');
-            return;
-        }}
-        resultsDiv.className = 'message error';
-        resultsDiv.textContent = '❌ Error: ' + e.message;
-        showToast(e.message, 'error');
-    }}
-}}
-
 async function runDecay() {{
-    const resultsDiv = document.getElementById('consolidateResults');
+    const resultsDiv = document.getElementById('maintenanceResults');
     resultsDiv.style.display = 'block';
     resultsDiv.className = 'message';
     resultsDiv.innerHTML = '<span class="loading-spinner"></span> Applying Ebbinghaus decay formula...';
@@ -723,26 +668,42 @@ async function runDecay() {{
 }}
 
 async function runFlush() {{
-    const resultsDiv = document.getElementById('consolidateResults');
+    const resultsDiv = document.getElementById('maintenanceResults');
     resultsDiv.style.display = 'block';
     resultsDiv.className = 'message';
     resultsDiv.innerHTML = '<span class="loading-spinner"></span> Flushing low-importance memories...';
     showSpinner();
 
     try {{
-        const r = await authedFetch('/api/memory/flush', {{ method: 'POST' }});
+        const r = await authedFetch('/api/memory/flush', {{
+            method: 'POST',
+            headers: {{ 'Content-Type': 'application/json' }},
+            body: JSON.stringify({{ threshold: 0.1 }})
+        }});
         const data = await r.json();
         hideSpinner();
 
         if (data.success) {{
             resultsDiv.className = 'message success';
             resultsDiv.innerHTML = '✅ ' + data.message;
-            showToast('Flushed ' + data.memories_flushed + ' memories', 'success');
+            showToast('Flushed ' + data.memories_deleted + ' memories', 'success');
         }} else {{
             resultsDiv.className = 'message error';
             resultsDiv.textContent = '❌ ' + data.message;
             showToast(data.message, 'error');
         }}
+    }} catch(e) {{
+        hideSpinner();
+        if (e.message === 'AUTH_REQUIRED') {{
+            showToast('Please enter API key to continue', 'error');
+            document.getElementById('authBanner').classList.remove('hidden');
+            return;
+        }}
+        resultsDiv.className = 'message error';
+        resultsDiv.textContent = '❌ Error: ' + e.message;
+        showToast(e.message, 'error');
+    }}
+}}
     }} catch(e) {{
         hideSpinner();
         if (e.message === 'AUTH_REQUIRED') {{
@@ -1205,11 +1166,11 @@ async fn settings_page() -> Html<String> {
     </div>
 
     <div class="card">
-        <h2>Consolidation Settings</h2>
+        <h2>Maintenance Settings</h2>
         <div class="form-row">
             <div class="form-group">
-                <label>Interval (hours)</label>
-                <input type="number" id="consolidInterval" min="1" max="168" value="6">
+                <label>Maintenance Interval (hours)</label>
+                <input type="number" id="maintenanceInterval" min="1" max="168" value="6">
             </div>
             <div class="form-group">
                 <label>Min Importance Threshold</label>
@@ -1228,8 +1189,8 @@ async fn settings_page() -> Html<String> {
                 </label>
             </div>
         </div>
-        <button class="btn btn-primary" onclick="saveConsolidation()">Save Settings</button>
-        <div id="consolidMsg" class="message" style="display:none"></div>
+        <button class="btn btn-primary" onclick="saveMaintenance()">Save Settings</button>
+        <div id="maintenanceMsg" class="message" style="display:none"></div>
     </div>
 
     <div class="card">
@@ -1258,7 +1219,7 @@ async function loadSettings() {{
         if (cfg.embedding_model) document.getElementById('embedModel').innerHTML = '<option value="">' + cfg.embedding_model + ' (saved)</option>';
         if (cfg.llm_base_url) document.getElementById('llmUrl').value = cfg.llm_base_url;
         if (cfg.llm_model) document.getElementById('llmModel').innerHTML = '<option value="">' + cfg.llm_model + ' (saved)</option>';
-        if (cfg.consolidation_interval_hours) document.getElementById('consolidInterval').value = cfg.consolidation_interval_hours;
+        if (cfg.maintenance_interval_hours) document.getElementById('maintenanceInterval').value = cfg.maintenance_interval_hours;
         if (cfg.min_importance_threshold) document.getElementById('minImportance').value = cfg.min_importance_threshold;
         document.getElementById('autoDecay').checked = cfg.auto_decay_enabled !== false;
         document.getElementById('autoFlush').checked = cfg.auto_flush_enabled !== false;
@@ -1480,13 +1441,13 @@ async function saveLlm() {{
     }}
 }}
 
-async function saveConsolidation() {{
+async function saveMaintenance() {{
     try {{
         const r = await authedFetch('/api/config/user', {{
             method: 'POST',
             headers: {{ 'Content-Type': 'application/json' }},
             body: JSON.stringify({{
-                consolidation_interval_hours: parseInt(document.getElementById('consolidInterval').value),
+                maintenance_interval_hours: parseInt(document.getElementById('maintenanceInterval').value),
                 min_importance_threshold: parseFloat(document.getElementById('minImportance').value),
                 auto_decay_enabled: document.getElementById('autoDecay').checked,
                 auto_flush_enabled: document.getElementById('autoFlush').checked
@@ -1494,7 +1455,7 @@ async function saveConsolidation() {{
         }});
         const d = await r.json();
         
-        const msg = document.getElementById('consolidMsg');
+        const msg = document.getElementById('maintenanceMsg');
         msg.style.display = 'block';
         msg.className = 'message ' + (d.success ? 'success' : 'error');
         msg.textContent = d.success ? '✅ ' + d.message : '❌ ' + d.message;

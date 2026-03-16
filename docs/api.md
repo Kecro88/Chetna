@@ -312,17 +312,6 @@ Pin a memory (never decays).
 
 Unpin a memory.
 
-### POST /api/memory/consolidate
-
-Run LLM consolidation.
-
-**Request Body:**
-```json
-{
-  "limit": 50
-}
-```
-
 ### POST /api/memory/decay
 
 Apply Ebbinghaus decay formula.
@@ -461,7 +450,7 @@ Update user configuration.
 {
   "embedding_model": "qwen3-embedding:4b",
   "llm_model": "qwen3.5:4b",
-  "consolidation_interval_hours": 6,
+  "maintenance_interval_hours": 6,
   "auto_decay_enabled": true,
   "auto_flush_enabled": true,
   "min_importance_threshold": 0.1

@@ -163,10 +163,6 @@ docs/
 
 ## 📈 Roadmap Update
 
-### v0.3.x (In Progress)
-- [ ] Contradiction detection (5h)
-- [ ] LLM re-scoring enhancement (5h)
-
 ### v0.4.0 (Planned)
 - [ ] Remove dead code (session_cache)
 - [ ] Add integration tests
