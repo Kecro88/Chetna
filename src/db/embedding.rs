@@ -119,19 +119,41 @@ impl Embedder {
 
         tracing::debug!("Creating embedding for: {}", text.chars().take(50).collect::<String>());
 
-        // Generate new embedding
+        // Generate new embedding with clear error handling
         let vector = match self.provider {
             EmbeddingProvider::Ollama => {
                 tracing::debug!("Using Ollama embedding model: {}", self.model);
-                self.embed_ollama(text).await?
+                match self.embed_ollama(text).await {
+                    Ok(v) => v,
+                    Err(e) => {
+                        let error_msg = if e.to_string().contains("connection") {
+                            "Cannot connect to Ollama. Ensure Ollama is running at the configured URL.".to_string()
+                        } else if e.to_string().contains("timeout") {
+                            "Ollama request timed out. Check if the server is overloaded.".to_string()
+                        } else {
+                            format!("Ollama error: {}. Check /api/status for connection details.", e)
+                        };
+                        return Err(anyhow!(error_msg));
+                    }
+                }
             },
             EmbeddingProvider::OpenAI | EmbeddingProvider::OpenRouter => {
                 tracing::debug!("Using OpenAI embedding model: {}", self.model);
-                self.embed_openai(text).await?
+                match self.embed_openai(text).await {
+                    Ok(v) => v,
+                    Err(e) => {
+                        return Err(anyhow!("OpenAI error: {}. Check your API key and quota.", e));
+                    }
+                }
             }
             EmbeddingProvider::Google => {
                 tracing::debug!("Using Google embedding model: {}", self.model);
-                self.embed_google(text).await?
+                match self.embed_google(text).await {
+                    Ok(v) => v,
+                    Err(e) => {
+                        return Err(anyhow!("Google embedding error: {}. Check your API key.", e));
+                    }
+                }
             },
         };
 

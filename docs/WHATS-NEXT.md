@@ -376,14 +376,16 @@ POST /api/config          # Updates config (embedding, llm, user settings)
 
 | # | Task | Effort | Status |
 |---|------|--------|--------|
-| 1 | **API Key Authentication** | 1h | 📋 Planned |
-| 2 | **Health Check Endpoint** | 30min | 📋 Planned |
-| 3 | **Ollama Fallback Handling** | 2h | 📋 Planned |
-| 4 | **Graceful Error Responses** | 1h | 📋 Planned |
+| 1 | **API Key Authentication** | 1h | ✅ Done |
+| 2 | **Health Check Endpoint** | 30min | ✅ Done |
+| 3 | **Ollama Fallback Handling** | 2h | ✅ Done |
+| 4 | **Graceful Error Responses** | 1h | ✅ Done |
 | 5 | **Request Validation** | 1h | 📋 Planned |
 | 6 | **Graceful Shutdown** | 30min | 📋 Planned |
 
 #### 1. API Key Authentication (1 hour)
+
+**Status:** ✅ DONE
 
 **Design:** Opt-in, not opt-out.
 
@@ -397,7 +399,7 @@ CHETNA_API_KEY=your-secret-key-min-32-chars
 ```
 
 **Behavior:**
-- If `CHETNA_AUTH_REQUIRED=false`: No auth checks (dev mode)
+- If `CHETNA_AUTH_REQUIRED=false` or not set: No auth checks (dev mode)
 - If `CHETNA_AUTH_REQUIRED=true`: All requests need `Authorization: Bearer <key>`
 
 **Public endpoints (no auth always):**
@@ -535,10 +537,10 @@ Validate all inputs:
 
 | Priority | Task | Effort | Impact | Status |
 |----------|------|--------|--------|--------|
-| P0 | API Key Authentication | 1h | High (security) | 📋 Planned |
-| P0 | Health Check Endpoint | 30min | High (observability) | 📋 Planned |
-| P0 | Ollama Fallback | 2h | High (reliability) | 📋 Planned |
-| P0 | Graceful Errors | 1h | High (DX) | 📋 Planned |
+| P0 | API Key Authentication | 1h | High (security) | ✅ Done |
+| P0 | Health Check Endpoint | 30min | High (observability) | ✅ Done |
+| P0 | Ollama Fallback | 2h | High (reliability) | ✅ Done |
+| P0 | Graceful Errors | 1h | High (DX) | ✅ Done |
 | P0 | Request Validation | 1h | Medium (security) | 📋 Planned |
 | P0 | Graceful Shutdown | 30min | Medium (reliability) | 📋 Planned |
 | P1 | Integration Tests | 8h | High | 📋 Planned |
@@ -546,7 +548,7 @@ Validate all inputs:
 | P2 | Database Cleanup | 3h | Medium | 📋 Planned |
 | P2 | Config API Consolidation | 2h | Low | 📋 Planned |
 
-**Total:** ~21 hours to production-ready v0.4.0
+**Remaining:** ~11.5 hours to production-ready v0.4.0
 
 ---
 
@@ -582,10 +584,10 @@ Validate all inputs:
 - ⚠️ Some unused schema elements
 
 ### Target State (v0.4.0)
-- [ ] API key authentication (opt-in)
-- [ ] Health check endpoint at /api/health
-- [ ] Graceful Ollama fallback (no crashes)
-- [ ] Proper error responses (no stack traces)
+- [x] API key authentication (opt-in)
+- [x] Health check endpoint at /api/health
+- [x] Graceful Ollama fallback (no crashes)
+- [x] Proper error responses (no stack traces)
 - [ ] Input validation
 - [ ] Graceful shutdown
 - [ ] 80% test coverage on core operations

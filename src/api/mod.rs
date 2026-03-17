@@ -4,6 +4,7 @@ pub mod stats;
 pub mod auth;
 pub mod procedure;
 pub mod skill;
+pub mod error;
 
 use axum::{extract::State, Router, routing::{get, post}, Json, response::Sse};
 use futures::stream::Stream;

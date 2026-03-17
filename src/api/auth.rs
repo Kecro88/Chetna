@@ -2,6 +2,7 @@
 //!
 //! Provides optional API key authentication for securing the service.
 //! Supports both environment variable (CHETNA_API_KEY) and user config file.
+//! Controlled by CHETNA_AUTH_REQUIRED - if not set or false, auth is skipped (dev mode).
 
 use axum::{
     extract::State,
@@ -38,33 +39,51 @@ pub async fn api_key_auth(
 ) -> Result<Response, StatusCode> {
     let uri = req.uri();
 
-    // Skip auth for health check, root, and static content
-    let public_paths = ["/health", "/", "/docs", "/index.html"];
-    if public_paths.iter().any(|p| uri.path() == *p) || uri.path().starts_with("/static") {
+    // Public paths that don't require authentication
+    let public_paths = [
+        "/health",
+        "/",
+        "/docs",
+        "/index.html",
+        "/api/status",
+        "/api/capabilities",
+    ];
+    
+    // Check if this is a public path
+    let is_public = public_paths.iter().any(|p| uri.path() == *p) 
+        || uri.path().starts_with("/static")
+        || uri.path() == "/api/memory/search";  // Read-only search is public
+    
+    if is_public {
         return Ok(next.run(req).await);
     }
 
-    // Check if API key is configured (from env or user config)
+    // Check if auth is required (opt-in)
+    let auth_required = std::env::var("CHETNA_AUTH_REQUIRED")
+        .map(|v| v.to_lowercase() == "true")
+        .unwrap_or(false);
+
+    // If auth not required, skip authentication (development mode)
+    if !auth_required {
+        return Ok(next.run(req).await);
+    }
+
+    // Auth is required - check for API key
     // Environment variable takes precedence
     let configured_key = std::env::var("CHETNA_API_KEY")
         .ok()
         .filter(|k| !k.is_empty())
         .or_else(|| {
-            // Try to read from config - if fails (locked), skip auth
             match user_config.try_read() {
                 Ok(config_guard) => config_guard.api_key.clone().filter(|k| !k.is_empty()),
-                Err(_) => None, // Config locked, skip auth
+                Err(_) => None,
             }
         });
 
-    // If no API key is configured, allow all requests (development mode)
+    // If auth required but no key configured, reject all requests
     if configured_key.is_none() {
-        use std::sync::Once;
-        static WARNED: Once = Once::new();
-        WARNED.call_once(|| {
-            tracing::warn!("API authentication is DISABLED - no CHETNA_API_KEY configured. This is insecure for production!");
-        });
-        return Ok(next.run(req).await);
+        tracing::error!("CHETNA_AUTH_REQUIRED=true but no API key configured!");
+        return Err(StatusCode::UNAUTHORIZED);
     }
 
     // Check for API key in header
