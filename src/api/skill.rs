@@ -67,6 +67,20 @@ async fn create_skill(
     State((brain, _)): State<(Arc<Brain>, Arc<tokio::sync::RwLock<UserConfig>>)>,
     Json(req): Json<CreateSkillRequest>,
 ) -> Result<Json<SkillResponse>, String> {
+    // Input validation
+    if req.name.trim().is_empty() {
+        return Err("Skill name cannot be empty".to_string());
+    }
+    if req.name.len() > 100 {
+        return Err("Skill name exceeds maximum length of 100 characters".to_string());
+    }
+    if req.code.len() > 100_000 {
+        return Err("Skill code exceeds maximum length of 100000 characters".to_string());
+    }
+    if req.language.len() > 50 {
+        return Err("Language exceeds maximum length of 50 characters".to_string());
+    }
+    
     let id = brain.create_skill(&req.name, &req.description, &req.code, &req.language)
         .await
         .map_err(|e| e.to_string())?;

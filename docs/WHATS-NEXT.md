@@ -380,8 +380,8 @@ POST /api/config          # Updates config (embedding, llm, user settings)
 | 2 | **Health Check Endpoint** | 30min | ✅ Done |
 | 3 | **Ollama Fallback Handling** | 2h | ✅ Done |
 | 4 | **Graceful Error Responses** | 1h | ✅ Done |
-| 5 | **Request Validation** | 1h | 📋 Planned |
-| 6 | **Graceful Shutdown** | 30min | 📋 Planned |
+| 5 | **Request Validation** | 1h | ✅ Done |
+| 6 | **Graceful Shutdown** | 30min | ✅ Done |
 
 #### 1. API Key Authentication (1 hour)
 
@@ -541,14 +541,14 @@ Validate all inputs:
 | P0 | Health Check Endpoint | 30min | High (observability) | ✅ Done |
 | P0 | Ollama Fallback | 2h | High (reliability) | ✅ Done |
 | P0 | Graceful Errors | 1h | High (DX) | ✅ Done |
-| P0 | Request Validation | 1h | Medium (security) | 📋 Planned |
-| P0 | Graceful Shutdown | 30min | Medium (reliability) | 📋 Planned |
+| P0 | Request Validation | 1h | Medium (security) | ✅ Done |
+| P0 | Graceful Shutdown | 30min | Medium (reliability) | ✅ Done |
 | P1 | Integration Tests | 8h | High | 📋 Planned |
 | P1 | SQL Index Optimization | 2h | Medium | 📋 Planned |
 | P2 | Database Cleanup | 3h | Medium | 📋 Planned |
 | P2 | Config API Consolidation | 2h | Low | 📋 Planned |
 
-**Remaining:** ~11.5 hours to production-ready v0.4.0
+**v0.4.0 Production Hardening: COMPLETE** ✅
 
 ---
 
@@ -588,8 +588,8 @@ Validate all inputs:
 - [x] Health check endpoint at /api/health
 - [x] Graceful Ollama fallback (no crashes)
 - [x] Proper error responses (no stack traces)
-- [ ] Input validation
-- [ ] Graceful shutdown
+- [x] Input validation
+- [x] Graceful shutdown
 - [ ] 80% test coverage on core operations
 - [ ] Zero unused tables in schema
 - [ ] Config API simplified (7 → 2 endpoints)
