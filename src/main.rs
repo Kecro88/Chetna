@@ -3,7 +3,7 @@
 //! Entry point for the CLI and HTTP server
 
 use anyhow::Result;
-use chetna::{config::Config, init_logging, AppState, create_router, scheduler::Scheduler};
+use chetna::{config::Config, init_logging, AppState, create_router, scheduler::Scheduler, START_TIME};
 use std::net::SocketAddr;
 use tokio::net::TcpListener;
 use tokio::signal;
@@ -11,6 +11,9 @@ use tracing::info;
 
 #[tokio::main]
 async fn main() -> Result<()> {
+    // Initialize uptime tracking
+    let _ = START_TIME.set(std::time::Instant::now());
+
     // Initialize logging
     init_logging();
 

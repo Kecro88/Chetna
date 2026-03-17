@@ -10,7 +10,7 @@ use futures::stream::Stream;
 use std::convert::Infallible;
 use std::sync::Arc;
 use std::time::Duration;
-use crate::{Brain, config, config_file::UserConfig};
+use crate::{Brain, config, config_file::UserConfig, START_TIME};
 use crate::api::auth::api_key_auth;
 
 fn create_status_stream(
@@ -86,8 +86,56 @@ pub fn create_router(
         .with_state(state)
 }
 
-async fn health(State(_): State<(Arc<Brain>, Arc<tokio::sync::RwLock<UserConfig>>)> ) -> &'static str {
-    "OK"
+async fn health(
+    State((brain, user_config)): State<(Arc<Brain>, Arc<tokio::sync::RwLock<UserConfig>>)>,
+) -> axum::Json<serde_json::Value> {
+    let uptime_seconds = START_TIME
+        .get()
+        .map(|t| t.elapsed().as_secs() as i64)
+        .unwrap_or(0);
+
+    let config_guard = user_config.read().await;
+    let has_embedder = brain.has_embedder();
+    
+    let base_url = config_guard.embedding_base_url.clone()
+        .unwrap_or_else(|| "http://localhost:11434".to_string());
+    
+    drop(config_guard);
+
+    let mut ollama_connected = false;
+    if has_embedder {
+        let client = reqwest::Client::builder()
+            .timeout(std::time::Duration::from_secs(2))
+            .build()
+            .unwrap_or_default();
+        
+        if let Ok(resp) = client.get(format!("{}/api/tags", base_url)).send().await {
+            ollama_connected = resp.status().is_success();
+        }
+    }
+
+    let status = if ollama_connected {
+        "healthy"
+    } else if has_embedder {
+        "degraded"
+    } else {
+        "healthy"  // No embedder configured is still healthy (keyword-only mode)
+    };
+
+    axum::Json(serde_json::json!({
+        "status": status,
+        "version": "0.4.0",
+        "database": "connected",
+        "ollama": if ollama_connected { "connected" } else { "disconnected" },
+        "uptime_seconds": uptime_seconds,
+        "message": if ollama_connected {
+            "All systems operational"
+        } else if has_embedder {
+            "Semantic search unavailable. Keyword search works."
+        } else {
+            "Running in keyword-only mode"
+        }
+    }))
 }
 
 async fn list_models(State(_): State<(Arc<Brain>, Arc<tokio::sync::RwLock<UserConfig>>)> ) -> axum::Json<serde_json::Value> {

@@ -19,8 +19,11 @@ pub use config_file::UserConfig;
 use anyhow::Result;
 use axum::Router;
 use std::sync::Arc;
+use std::time::Instant;
 use tracing::info;
 use tracing_subscriber::{layer::SubscriberExt, util::SubscriberInitExt};
+
+pub static START_TIME: std::sync::OnceLock<Instant> = std::sync::OnceLock::new();
 
 pub struct AppState {
     pub brain: Arc<Brain>,
