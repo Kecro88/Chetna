@@ -1,6 +1,6 @@
 # What's Next - Chetna Roadmap
 
-> **Philosophy:** Make Chetna faster, smarter, and more reliable. Not bigger.
+> **Philosophy:** Make Chetna reliable and production-ready. Nothing else.
 
 ---
 
@@ -25,7 +25,7 @@ AI agents have **no persistent memory**. Every conversation starts from zero.
    → Fit maximum signal into minimum tokens
 
 4. MAINTAIN quality over time
-   → Decay trivial, protect important, resolve conflicts
+   → Decay trivial, protect important
 ```
 
 ### What Chetna Is (and Isn't)
@@ -39,244 +39,6 @@ AI agents have **no persistent memory**. Every conversation starts from zero.
 | Auto-maintenance system | Working memory manager |
 
 **Design principle:** Every feature must map to one of the four core jobs above.
-
----
-
-## Performance & Scalability: First Principles Analysis
-
-### Current Bottlenecks
-
-```
-┌─────────────────────────────────────────────────────────────┐
-│ Memory Creation Pipeline                                    │
-├─────────────────────────────────────────────────────────────┤
-│ HTTP request          → 5ms        ✅ Fast                  │
-│ Input validation      → 2ms        ✅ Fast                  │
-│ Embedding (Ollama)    → 50-300ms   ❌ SLOW (network-bound)  │
-│ SQLite INSERT         → 5ms        ✅ Fast                  │
-│ Total                 → 62-312ms   ⚠️ Embedding dominates   │
-└─────────────────────────────────────────────────────────────┘
-
-┌─────────────────────────────────────────────────────────────┐
-│ Semantic Search Pipeline                                    │
-├─────────────────────────────────────────────────────────────┤
-│ Query embedding       → 50-300ms   ❌ SLOW (network-bound)  │
-│ Load memories (batch) → 20-50ms    ✅ Acceptable            │
-│ Cosine similarity     → 5-15ms     ✅ Fast (Rust)           │
-│ Recall scoring        → 3-5ms      ✅ Fast                  │
-│ Sort & return         → 5ms        ✅ Fast                  │
-│ Total                 → 83-375ms   ⚠️ Embedding dominates   │
-└─────────────────────────────────────────────────────────────┘
-```
-
-**Root cause:** Embedding calls are synchronous and network-bound.
-
----
-
-### Optimization Strategy: Layered Caching
-
-```
-┌─────────────────────────────────────────────────────────────┐
-│ Embedding Cache Strategy                                    │
-├─────────────────────────────────────────────────────────────┤
-│                                                             │
-│  Query: "user preferences"                                  │
-│    ↓                                                        │
-│  ┌─────────────────────────────────────────────────────┐   │
-│  │ L1: In-Memory Cache (HashMap)                       │   │
-│  │ Key: content hash → Vector<f32>                     │   │
-│  │ Hit rate: ~40% for repeated queries                 │   │
-│  │ Latency: <1ms                                       │   │
-│  └─────────────────────────────────────────────────────┘   │
-│    ↓ (miss)                                                 │
-│  ┌─────────────────────────────────────────────────────┐   │
-│  │ L2: SQLite Cache (embedding_cache table)            │   │
-│  │ Key: content_hash + model → embedding blob          │   │
-│  │ Hit rate: ~80% cumulative                           │   │
-│  │ Latency: 5-10ms                                     │   │
-│  └─────────────────────────────────────────────────────┘   │
-│    ↓ (miss)                                                 │
-│  ┌─────────────────────────────────────────────────────┐   │
-│  │ L3: Ollama API Call                                 │   │
-│  │ Latency: 50-300ms                                   │   │
-│  │ Then cache in L2 + L1                               │   │
-│  └─────────────────────────────────────────────────────┘   │
-│                                                             │
-└─────────────────────────────────────────────────────────────┘
-```
-
-**Expected improvement:**
-- p50: 300ms → 50ms (6x faster)
-- p95: 500ms → 100ms (5x faster)
-- p99: 800ms → 200ms (4x faster)
-
----
-
-### Optimization Strategy: Batch Embedding
-
-```
-Current (sequential):
-  Memory 1 → Embedding → Wait 100ms → Store
-  Memory 2 → Embedding → Wait 100ms → Store
-  Memory 3 → Embedding → Wait 100ms → Store
-  Total: 300ms for 3 memories
-
-Optimized (batch):
-  [Memory 1, 2, 3] → Single API call → Wait 150ms → Store all
-  Total: 150ms for 3 memories (2x faster)
-```
-
-**Implementation:**
-```rust
-// Batch embedding queue
-struct EmbeddingQueue {
-    queue: Vec<(String, Sender<EmbeddingResult>)>,
-    batch_size: usize,
-    flush_interval: Duration,
-}
-
-// Flush every 100ms or 10 items
-async fn flush_batch(&mut self) {
-    let texts: Vec<&str> = self.queue.iter()
-        .map(|(text, _)| text.as_str())
-        .collect();
-    
-    let embeddings = self.embedder.embed_batch(texts).await?;
-    
-    // Send results back to waiters
-    for (embedding, (_, sender)) in embeddings.into_iter().zip(self.queue.drain(..)) {
-        sender.send(Ok(embedding)).ok();
-    }
-}
-```
-
----
-
-### Optimization Strategy: Vector Index (HNSW)
-
-**Current:** Linear scan with cosine similarity
-```rust
-// O(n) - scans all memories
-for memory in all_memories {
-    let similarity = cosine_similarity(query_vec, memory.embedding);
-    // ...
-}
-```
-
-**Problem:** Doesn't scale past 100K memories
-
-**Solution:** HNSW (Hierarchical Navigable Small World) index
-
-```
-┌─────────────────────────────────────────────────────────────┐
-│ HNSW Index Structure                                        │
-├─────────────────────────────────────────────────────────────┤
-│                                                             │
-│ Layer 3:    o-------o-------o          (sparse, long-range) │
-│            /         \       \                              │
-│ Layer 2:  o---o---o---o---o---o        (medium range)       │
-│          / \ / \ / \ / \ / \ / \                            │
-│ Layer 1: o-o-o-o-o-o-o-o-o-o-o-o       (dense, local)       │
-│                                                             │
-│ Search: O(log n) instead of O(n)                           │
-│ 100K memories: 100,000 ops → ~17 ops                       │
-└─────────────────────────────────────────────────────────────┘
-```
-
-**Options:**
-
-| Option | Pros | Cons | Recommendation |
-|--------|------|------|----------------|
-| **Keep SQLite + linear scan** | Simple, no dependencies | Doesn't scale past 100K | ✅ For now (<10K memories typical) |
-| **Add hnswlib Rust crate** | Fast, proven library | New dependency, FFI overhead | ⚠️ Consider at 50K+ memories |
-| **Use LanceDB/Qdrant** | Production-scale | Major architecture change | ❌ Overkill for Chetna's scope |
-
-**Decision:** Add embedding cache first. Add HNSW only when users report slowdowns with 50K+ memories.
-
----
-
-### Optimization Strategy: Query Optimization
-
-**Current:** Load all embeddings, then filter
-
-```rust
-// Inefficient: loads deleted memories too
-let memories = sql.query("SELECT * FROM memories WHERE embedding IS NOT NULL")?;
-let scored = memories.iter()
-    .filter(|m| !m.deleted_at.is_some())  // Filter after load
-    // ...
-```
-
-**Optimized:** Filter in SQL, load only what's needed
-
-```rust
-// Efficient: filter in SQL, only load non-deleted
-let memories = sql.query(
-    "SELECT id, content, embedding, importance, created_at 
-     FROM memories 
-     WHERE embedding IS NOT NULL 
-       AND deleted_at IS NULL
-     ORDER BY importance DESC
-     LIMIT 1000"  // Early limit
-)?;
-```
-
-**Additional SQL optimizations:**
-
-```sql
--- Add index for common query pattern
-CREATE INDEX IF NOT EXISTS idx_memories_active 
-ON memories(deleted_at, embedding) 
-WHERE deleted_at IS NULL;
-
--- Add index for importance-based ordering
-CREATE INDEX IF NOT EXISTS idx_memories_importance 
-ON memories(importance DESC, created_at DESC);
-
--- Add index for session-based queries
-CREATE INDEX IF NOT EXISTS idx_memories_session 
-ON memories(session_id, deleted_at) 
-WHERE deleted_at IS NULL;
-```
-
----
-
-### Optimization Strategy: Async Pipeline
-
-**Current:** Synchronous embedding calls block the entire request
-
-```rust
-// Current: blocks async runtime
-pub async fn create_memory(&self, content: &str) -> Result<()> {
-    let embedding = self.embedder.embed(content).await?;  // Blocks here
-    // ...
-}
-```
-
-**Optimized:** Offload embedding to background task
-
-```rust
-// Optimized: return immediately, embed in background
-pub async fn create_memory(&self, content: &str) -> Result<MemoryId> {
-    // Store immediately without embedding
-    let id = self.store_memory_pending(content).await?;
-    
-    // Queue embedding for background processing
-    self.embedding_queue.queue(id, content).await?;
-    
-    Ok(id)  // Return immediately (~10ms)
-}
-
-// Background task embeds and updates
-async fn embedding_worker(queue: EmbeddingQueue, brain: Brain) {
-    while let Some((id, content)) = queue.next().await {
-        let embedding = embedder.embed(&content).await?;
-        brain.update_embedding(id, embedding).await?;
-    }
-}
-```
-
-**Trade-off:** Memory isn't searchable semantically until embedding completes (~100ms later). Acceptable for write-heavy workloads.
 
 ---
 
@@ -340,56 +102,6 @@ cd Chetna
 
 ---
 
-## In Progress (v0.3.x) 🚧
-
-### High-Value Features
-
-#### 1. Contradiction Detection
-**Status:** Design complete, implementation pending
-
-**Problem:** Stale memories pollute AI context
-- User says "I prefer dark mode" → stored
-- Later says "Actually I love light mode now" → also stored
-- AI has contradictory info, doesn't know which is current
-
-**Solution:** Hybrid detection system
-```
-Flow:
-1. User statement → Embedding created
-2. Semantic search for similar memories (similarity > 0.85)
-3. Heuristic check (150ms): Negation, temporal markers, sentiment flip
-4. If medium confidence → LLM verification (3s)
-5. Resolution: Archive old, link versions (supersedes/superseded_by)
-```
-
-**Estimated Effort:** 5 hours
-
-**Why this isn't bloat:**
-- ✅ Solves real user problem (stale facts)
-- ✅ Uses existing infrastructure (embeddings + search)
-- ✅ No new API surface (happens during `create_memory`)
-- ✅ Makes Chetna **smarter**, not bigger
-
-#### 2. LLM Re-Scoring Enhancement
-**Status:** Basic version exists, enhancement pending
-
-**Current:** Keyword heuristics (60% accuracy)
-**Target:** LLM multi-dimensional scoring (90% accuracy)
-
-**Enhancement:**
-- Multi-dimensional: importance + valence + arousal + urgency + permanence
-- Scheduled batch re-scoring (weekly, not per-request)
-- Contradiction-aware scoring
-
-**Estimated Effort:** 5 hours
-
-**Why this isn't bloat:**
-- ✅ Improves core functionality (memory quality)
-- ✅ Batch processing (not per-request latency)
-- ✅ Optional enhancement (graceful fallback)
-
----
-
 ## ✅ Completed (v0.3.1)
 
 ### Recall with Explanation
@@ -418,176 +130,214 @@ Flow:
 
 ---
 
-## Performance Roadmap (v0.4.0)
+## What's Next: Production Hardening (v0.4.0)
 
-### P0: Embedding Cache (8 hours)
+### P0: Integration Tests (8 hours)
 
-**Goal:** Reduce p95 latency from 400ms to 100ms
+**Goal:** Enable confident refactoring and catch regressions before users do.
 
+**Why this first:** Without tests, every change is risky. With tests, refactoring is safe.
+
+**Scope:**
 ```rust
-// L1: In-memory cache
-struct EmbeddingCache {
-    cache: DashMap<String, Vec<f32>>,  // thread-safe HashMap
-    hits: AtomicU64,
-    misses: AtomicU64,
+// Test: Create memory, search, verify retrieval
+#[tokio::test]
+async fn test_memory_lifecycle() {
+    let brain = Brain::new_test().await;
+    
+    // Create
+    let id = brain.create_memory("User prefers dark mode", 0.8, "preference").await?;
+    
+    // Search
+    let results = brain.search_memories("theme preferences", 5).await?;
+    assert!(results.iter().any(|m| m.id == id));
+    
+    // Delete
+    brain.soft_delete_memory(&id).await?;
+    
+    // Verify gone from search
+    let results = brain.search_memories("theme preferences", 5).await?;
+    assert!(!results.iter().any(|m| m.id == id));
 }
 
-impl EmbeddingCache {
-    async fn get_or_compute(&self, text: &str, embedder: &Embedder) -> Vec<f32> {
-        let hash = self.hash(text);
-        
-        // L1: Check in-memory cache
-        if let Some(embedding) = self.cache.get(&hash) {
-            self.hits.fetch_add(1, Ordering::Relaxed);
-            return embedding.clone();
-        }
-        
-        // L2: Check SQLite cache
-        if let Some(embedding) = self.load_from_sqlite(&hash).await? {
-            self.cache.insert(hash, embedding.clone());
-            self.hits.fetch_add(1, Ordering::Relaxed);
-            return embedding;
-        }
-        
-        // L3: Compute via Ollama
-        self.misses.fetch_add(1, Ordering::Relaxed);
-        let embedding = embedder.embed(text).await?;
-        
-        // Store in both caches
-        self.cache.insert(hash.clone(), embedding.clone());
-        self.save_to_sqlite(&hash, &embedding).await?;
-        
-        embedding
-    }
-}
-```
-
-**Expected metrics:**
-- Cache hit rate: 60-80% for typical workloads
-- p50 latency: 300ms → 50ms
-- p95 latency: 500ms → 100ms
-- p99 latency: 800ms → 200ms
-
----
-
-### P1: Batch Embedding Queue (6 hours)
-
-**Goal:** Improve throughput for bulk operations
-
-```rust
-// Batch queue with automatic flushing
-struct EmbeddingQueue {
-    queue: Arc<Mutex<Vec<PendingEmbedding>>>,
-    batch_size: usize,        // Flush after N items
-    flush_interval: Duration, // Or after T time
-    notifier: broadcast::Sender<EmbeddingResult>,
-}
-
-struct PendingEmbedding {
-    id: String,
-    content: String,
-    response: oneshot::Sender<Result<Vec<f32>>>,
-}
-
-impl EmbeddingQueue {
-    async fn queue(&self, id: String, content: String) -> Result<Vec<f32>> {
-        let (tx, rx) = oneshot::channel();
-        
-        self.queue.lock().await.push(PendingEmbedding {
-            id,
-            content,
-            response: tx,
-        });
-        
-        // Wait for result
-        rx.await?
+// Test: Context building respects token limits
+#[tokio::test]
+async fn test_context_token_limit() {
+    let brain = Brain::new_test().await;
+    
+    // Create multiple memories
+    for i in 0..10 {
+        brain.create_memory(&format!("Memory {}", i), 0.5, "fact").await?;
     }
     
-    async fn worker_loop(&self) {
-        loop {
-            tokio::select! {
-                _ = sleep(self.flush_interval) => {
-                    self.flush_batch().await.ok();
-                }
-                _ = self.queue_notified.recv() => {
-                    if self.queue.lock().await.len() >= self.batch_size {
-                        self.flush_batch().await.ok();
-                    }
-                }
-            }
-        }
-    }
+    // Build context with limit
+    let context = brain.build_context("test query", 500).await?;
+    
+    // Verify under limit
+    assert!(context.context.len() < 500);
+}
+
+// Test: Decay formula works correctly
+#[tokio::test]
+async fn test_decay_formula() {
+    let brain = Brain::new_test().await;
+    
+    // Create old memory
+    let id = brain.create_memory("Old fact", 0.8, "fact").await?;
+    
+    // Manually set old timestamp
+    brain.set_memory_created_at(&id, "2025-01-01T00:00:00Z").await?;
+    
+    // Apply decay
+    let decayed_count = brain.apply_decay_formula().await?;
+    assert!(decayed_count > 0);
+    
+    // Verify importance reduced
+    let memory = brain.get_memory(&id).await?;
+    assert!(memory.importance < 0.8);
 }
 ```
 
-**Expected metrics:**
-- Bulk import (100 memories): 10s → 2s (5x faster)
-- API throughput: 10 req/s → 50 req/s
+**Test categories:**
+- Memory lifecycle (create, read, update, delete)
+- Semantic search correctness
+- Context building (token limits, ranking)
+- Decay and flush operations
+- Session isolation
+- Error handling (embedding failures, DB errors)
 
 ---
 
-### P2: SQL Index Optimization (2 hours)
+### P1: SQL Index Optimization (2 hours)
 
-**Goal:** Reduce database query time
+**Goal:** Reduce database query time for common operations.
+
+**Current:** Full table scan for active memories
 
 ```sql
--- Current: Full table scan for active memories
 SELECT * FROM memories WHERE deleted_at IS NULL;
+-- 100K rows: ~50ms
+```
 
--- Optimized: Partial index on active memories
-CREATE INDEX idx_memories_active 
+**Optimized:** Partial indexes on active memories
+
+```sql
+-- For general active memory queries
+CREATE INDEX idx_memories_active
 ON memories(deleted_at, importance DESC, created_at DESC)
 WHERE deleted_at IS NULL;
 
--- Query planner now uses index scan instead of table scan
--- 100K rows: 50ms → 5ms
-```
-
-**Additional indexes:**
-```sql
 -- For session-based queries
 CREATE INDEX idx_memories_session_active
-ON memories(session_id, deleted_at, created_at)
-WHERE deleted_at IS NULL;
+ON memories(session_id, created_at DESC)
+WHERE deleted_at IS NULL AND session_id IS NOT NULL;
 
 -- For embedding existence checks
-CREATE INDEX idx_memories_embedding_exists
+CREATE INDEX idx_memories_has_embedding
 ON memories(embedding, deleted_at)
 WHERE embedding IS NOT NULL AND deleted_at IS NULL;
 ```
 
+**Expected improvement:**
+- 100K rows: 50ms → 5ms (10x faster)
+- Minimal storage overhead (~5% of table size)
+
 ---
 
-### P3: Async Write Pipeline (4 hours)
+### P2: Database Cleanup (3 hours)
 
-**Goal:** Make writes non-blocking
+**Goal:** Remove unused schema elements, reduce complexity.
 
+**What to remove:**
+
+```sql
+-- Unused legacy columns (from session_cache table)
+DROP TABLE IF EXISTS session_cache;
+
+-- Unused columns in memories table
+ALTER TABLE memories DROP COLUMN IF EXISTS consolidated;
+ALTER TABLE memories DROP COLUMN IF EXISTS last_consolidated;
+ALTER TABLE memories DROP COLUMN IF EXISTS is_synthesis;
+ALTER TABLE memories DROP COLUMN IF EXISTS synthesis_id;
+ALTER TABLE memories DROP COLUMN IF EXISTS synthesis_reasoning;
+ALTER TABLE memories DROP COLUMN IF EXISTS key;
+```
+
+**Migration strategy:**
 ```rust
-// Current: Synchronous
-pub async fn create_memory(&self, content: &str) -> Result<Memory> {
-    let embedding = self.embed(content).await?;  // 100ms block
-    self.insert(content, embedding).await?;       // 5ms
-    // Total: 105ms
-}
-
-// Optimized: Asynchronous
-pub async fn create_memory(&self, content: &str) -> Result<MemoryId> {
-    let id = Uuid::new_v4().to_string();
+// In db/mod.rs - migration function
+pub fn migrate_db_v03_to_v04(conn: &Connection) -> Result<()> {
+    // Drop unused table
+    conn.execute("DROP TABLE IF EXISTS session_cache", [])?;
     
-    // Insert immediately without embedding
-    self.insert_pending(&id, content).await?;  // 5ms
+    // Note: Can't drop columns in SQLite without table rebuild
+    // Mark as unused in code, document for future major version
     
-    // Queue embedding for background processing
-    self.embedding_queue.queue(id.clone(), content).await?;
-    
-    Ok(id)  // Return in 5ms, embedding happens async
+    Ok(())
 }
 ```
 
-**Trade-offs:**
-- ✅ Writes return in 5ms instead of 105ms
-- ⚠️ Memory not semantically searchable for ~100ms
-- ✅ Acceptable for most use cases
+**Why now:** Cleaner schema makes future changes easier.
+
+---
+
+### P3: Config API Consolidation (2 hours)
+
+**Goal:** Reduce 7 config endpoints to 2.
+
+**Current (7 endpoints):**
+```
+GET  /api/config/models
+POST /api/config/embedding/set
+POST /api/config/embedding/test
+POST /api/config/llm/set
+POST /api/config/llm/test
+GET  /api/config/user
+POST /api/config/user
+```
+
+**Consolidated (2 endpoints):**
+```
+GET  /api/config          # Returns all config (models, user, status)
+POST /api/config          # Updates config (embedding, llm, user settings)
+```
+
+**Request/Response:**
+```json
+// GET /api/config
+{
+  "embedding": {
+    "provider": "ollama",
+    "model": "qwen3-embedding:4b",
+    "base_url": "http://localhost:11434",
+    "connected": true
+  },
+  "llm": {
+    "provider": "ollama",
+    "model": "qwen3.5:4b",
+    "base_url": "http://localhost:11434",
+    "connected": true
+  },
+  "user": {
+    "maintenance_interval_hours": 6,
+    "auto_decay_enabled": true,
+    "auto_flush_enabled": true,
+    "min_importance_threshold": 0.1
+  }
+}
+
+// POST /api/config
+{
+  "embedding": {
+    "model": "nomic-embed-text"
+  },
+  "user": {
+    "auto_flush_enabled": false
+  }
+}
+```
+
+**Benefit:** Simpler API surface, easier to document and maintain.
 
 ---
 
@@ -600,10 +350,10 @@ pub async fn create_memory(&self, content: &str) -> Result<MemoryId> {
 - [ ] Error messages leak implementation details - **Low priority**
 
 ### To Refactor
-- [x] session_cache table unused - **Will clean in v0.5.0 (breaking)**
-- [ ] Normalize database schema (28 columns → split into logical tables) - **Low priority**
-- [ ] Consolidate config API (7 endpoints → 2) - **Low priority**
-- [ ] Add integration tests - **High priority**
+- [x] session_cache table unused - **Will drop in v0.4.0**
+- [ ] Normalize database schema (28 columns in one table) - **Low priority**
+- [x] Consolidate config API (7 endpoints → 2) - **P3**
+- [x] Add integration tests - **P0**
 
 ### Done
 - [x] Recall with explanation - IMPLEMENTED
@@ -616,26 +366,26 @@ pub async fn create_memory(&self, content: &str) -> Result<MemoryId> {
 
 | Priority | Task | Effort | Impact | Status |
 |----------|------|--------|--------|--------|
-| P0 | Embedding Cache (L1+L2) | 8h | High (6x latency reduction) | 📋 Planned |
-| P0 | Contradiction Detection | 5h | High (solves stale facts) | 📋 Planned |
-| P1 | Batch Embedding Queue | 6h | Medium (5x throughput) | 📋 Planned |
-| P1 | Integration Tests | 8h | High (enables refactoring) | 📋 Planned |
-| P2 | SQL Index Optimization | 2h | Medium (10x query speed) | 📋 Planned |
-| P2 | Async Write Pipeline | 4h | Medium (20x write speed) | 📋 Planned |
-| P3 | Database normalization | 8h | Low (internal cleanup) | ⏳ Backlog |
-| P3 | Config API consolidation | 2h | Low (internal cleanup) | ⏳ Backlog |
+| P0 | Integration Tests | 8h | High (enables safe development) | 📋 Planned |
+| P1 | SQL Index Optimization | 2h | Medium (10x query speed) | 📋 Planned |
+| P2 | Database Cleanup | 3h | Medium (reduces complexity) | 📋 Planned |
+| P3 | Config API Consolidation | 2h | Low (cleaner API) | 📋 Planned |
+
+**Total:** 15 hours to production-ready v0.4.0
 
 ---
 
 ## Performance Targets (v0.4.0)
 
-| Operation | Current (p95) | Target (p95) | Improvement |
-|-----------|---------------|--------------|-------------|
-| Memory creation (with embedding) | 400ms | 100ms | 4x faster |
-| Semantic search (10K memories) | 350ms | 100ms | 3.5x faster |
-| Context building | 500ms | 200ms | 2.5x faster |
-| Bulk import (100 memories) | 10s | 2s | 5x faster |
-| Database size (10K memories) | 50MB | 40MB | 20% smaller |
+| Operation | Current (p95) | Target (p95) | Method |
+|-----------|---------------|--------------|--------|
+| Memory creation (with embedding) | 400ms | 400ms | No change (embedding-bound) |
+| Semantic search (10K memories) | 350ms | 100ms | SQL indexes |
+| Context building | 500ms | 200ms | SQL indexes |
+| Bulk import (100 memories) | 10s | 10s | No change |
+| Database size (10K memories) | 50MB | 45MB | Schema cleanup |
+
+**Note:** Embedding-bound operations won't improve without caching (deferred).
 
 ---
 
@@ -648,16 +398,15 @@ pub async fn create_memory(&self, content: &str) -> Result<MemoryId> {
 - ✅ Single install script works
 - ✅ Documentation comprehensive
 - ✅ Lean codebase
-- ⚠️ Latency acceptable but not optimal (p95 ~400ms)
+- ⚠️ No test coverage
+- ⚠️ Some unused schema elements
 
 ### Target State (v0.4.0)
-- [ ] Embedding cache implemented (60%+ hit rate)
-- [ ] Batch embedding queue working
-- [ ] p95 latency <100ms for cached queries
-- [ ] p95 latency <200ms for uncached queries
-- [ ] Contradiction detection working
+- [ ] 80% test coverage on core operations
+- [ ] Zero unused tables in schema
+- [ ] Config API simplified (7 → 2 endpoints)
+- [ ] SQL indexes for common queries
 - [ ] Zero critical bugs
-- [ ] 80% test coverage
 - [ ] AI agents can self-diagnose issues
 
 ---
@@ -668,14 +417,19 @@ These have been explicitly rejected to keep Chetna focused:
 
 | Feature | Why Not | Alternative |
 |---------|---------|-------------|
-| Pluggable DB backends (PostgreSQL, etc.) | SQLite handles 99% of use cases | Use SQLite, optimize queries |
+| Embedding cache | Adds complexity, potential consistency issues | Accept embedding latency for now |
+| Contradiction detection | Solves edge case, adds complexity | Users can manually update/delete |
+| Pluggable DB backends | SQLite handles 99% of use cases | Use SQLite, optimize queries |
 | Framework SDKs (LangChain, LlamaIndex) | REST API works, adds maintenance | Document REST usage examples |
 | Working memory management | Transient state belongs in agent layer | Agent manages its own working memory |
 | Procedural execution | Makes it an agent framework | Keep Chetna as memory system only |
-| Memory tier storage (Anchor/Active/etc.) | Existing importance+access_count encodes this | Computed labels if needed |
+| Memory tier storage | Existing importance+access_count encodes this | Computed labels if needed |
 | Graph database features | Out of scope, use dedicated graph DB | NornicDB for relationships |
 | Multi-instance sync | Premature optimization | Single instance handles 100K+ memories |
 | LLM orchestration | Agent handles intelligence | Chetna provides memory, agent provides smarts |
+| Batch embedding queue | Adds complexity for marginal gain | Sequential embedding is acceptable |
+| Async write pipeline | Adds complexity, eventual consistency | Synchronous writes are simpler |
+| HNSW vector index | SQLite handles <100K memories fine | Add only if users report issues |
 
 ---
 
@@ -684,13 +438,33 @@ These have been explicitly rejected to keep Chetna focused:
 Before adding any feature, ask:
 
 1. **Does this solve a real user problem?** (Not hypothetical)
-2. **Does this make Chetna smarter or bigger?** (Smarter ✅, Bigger ❌)
+2. **Does this make Chetna simpler or more complex?** (Simpler ✅, Complex ❌)
 3. **Can this be done with existing APIs?** (If yes, document don't build)
 4. **Does this add new API endpoints?** (If yes, be very skeptical)
 5. **Will 80% of users benefit?** (If no, defer)
 6. **Is this infrastructure or feature?** (Infrastructure ✅, Feature ❌)
 
-**Rule:** If it makes Chetna **better at being Chetna**, build it. If it makes Chetna **something else**, don't.
+**Rule:** If it makes Chetna **more reliable**, build it. If it makes Chetna **do more things**, don't.
+
+---
+
+## Release Schedule
+
+### v0.4.0 - Production Hardening (2 weeks)
+- Integration tests
+- SQL indexes
+- Database cleanup
+- Config API consolidation
+
+### v0.5.0 - Breaking Changes (1 month)
+- Remove unused schema columns
+- Update MCP protocol if needed
+- Document migration path
+
+### v1.0.0 - Stable Release (2 months)
+- API stability guarantee
+- Comprehensive documentation
+- Production deployment guides
 
 ---
 
