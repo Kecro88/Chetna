@@ -611,7 +611,42 @@ CHETNA_PORT=3000 cargo run
 
 ## License
 
-MIT License - See [LICENSE](LICENSE)
+Chetna is released under the **MIT License** with trademark protections.
+
+- **Code**: Free to use, modify, and distribute (see [LICENSE](LICENSE))
+- **Trademark**: "Chetna" is a trademark of Vineet Kishore (see [TRADEMARK.md](TRADEMARK.md))
+
+### Quick Summary
+
+| Use Case | Permission Required? |
+|----------|---------------------|
+| Using Chetna in your app | ❌ No |
+| Modifying Chetna for internal use | ❌ No |
+| Distributing modified Chetna | ❌ No (with attribution) |
+| Offering "Chetna Cloud" hosting | ✅ Yes |
+| Naming your fork "Chetna Enterprise" | ✅ Yes |
+| Using Chetna logo in your product | ✅ Yes |
+| Claiming official endorsement | ✅ Yes |
+
+**In short**: Use it freely, give credit, don't impersonate, don't compete on the name.
+
+---
+
+## Trademark
+
+**"Chetna"** (Hindi: चेतना) is a trademark of Vineet Kishore.
+
+You may:
+- ✅ Use Chetna in your projects (personal or commercial)
+- ✅ Modify the code for your own use
+- ✅ Say "powered by Chetna" or "uses Chetna"
+
+You may not:
+- ❌ Call your modified version "Chetna"
+- ❌ Offer "Chetna Hosting" or similar competing services
+- ❌ Use the Chetna name in a way that suggests endorsement
+
+See [TRADEMARK.md](TRADEMARK.md) for full guidelines.
 
 ---
 
