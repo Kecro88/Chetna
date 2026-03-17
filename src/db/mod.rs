@@ -23,7 +23,6 @@ pub fn init_db(conn: &Connection) -> SqliteResult<()> {
             
             -- Content
             category TEXT NOT NULL DEFAULT 'fact',
-            key TEXT,
             content TEXT NOT NULL,
             
             -- Intelligence (Wolverine's best)
@@ -46,18 +45,8 @@ pub fn init_db(conn: &Connection) -> SqliteResult<()> {
             created_at TEXT NOT NULL,
             updated_at TEXT NOT NULL,
             
-            -- Consolidation
-            consolidated INTEGER NOT NULL DEFAULT 0,
-            last_consolidated TEXT,
-            
-            -- Synthesis (NEW: Fragment consolidation)
-            is_synthesis BOOLEAN NOT NULL DEFAULT 0,
-            synthesis_id TEXT,
-            synthesis_reasoning TEXT,
-            
             -- Metadata
             source TEXT NOT NULL DEFAULT 'agent',
-            source_tool TEXT,
             scope TEXT NOT NULL DEFAULT 'global',
             
             -- Pinning and categorization
@@ -77,27 +66,10 @@ pub fn init_db(conn: &Connection) -> SqliteResult<()> {
         CREATE INDEX IF NOT EXISTS idx_memories_importance ON memories(importance DESC);
         CREATE INDEX IF NOT EXISTS idx_memories_created ON memories(created_at DESC);
         CREATE INDEX IF NOT EXISTS idx_memories_content ON memories(content);
-        CREATE INDEX IF NOT EXISTS idx_memories_is_synthesis ON memories(is_synthesis);
-        CREATE INDEX IF NOT EXISTS idx_memories_synthesis_id ON memories(synthesis_id);
         "#,
     )?;
 
-    // Migration: Add synthesis columns if they don't exist (for existing databases)
-    // SQLite doesn't support IF NOT EXISTS for ALTER TABLE, so we use try-catch approach
-    let _ = conn.execute(
-        "ALTER TABLE memories ADD COLUMN is_synthesis BOOLEAN NOT NULL DEFAULT 0",
-        [],
-    );
-    let _ = conn.execute(
-        "ALTER TABLE memories ADD COLUMN synthesis_id TEXT",
-        [],
-    );
-    let _ = conn.execute(
-        "ALTER TABLE memories ADD COLUMN synthesis_reasoning TEXT",
-        [],
-    );
-
-    // Create FTS5 virtual table for keyword search (standalone, not content-associated)
+    // Create FTS5 virtual table for keyword search
     conn.execute_batch(
         r#"
         DROP TABLE IF EXISTS memories_fts;
@@ -108,7 +80,6 @@ pub fn init_db(conn: &Connection) -> SqliteResult<()> {
         CREATE VIRTUAL TABLE IF NOT EXISTS memories_fts USING fts5(
             content,
             category,
-            key,
             tags,
             memory_id
         );
@@ -119,8 +90,8 @@ pub fn init_db(conn: &Connection) -> SqliteResult<()> {
     conn.execute_batch(
         r#"
         CREATE TRIGGER IF NOT EXISTS memories_ai AFTER INSERT ON memories BEGIN
-            INSERT INTO memories_fts(content, category, key, tags, memory_id)
-            VALUES (NEW.content, NEW.category, COALESCE(NEW.key, ''), NEW.tags, NEW.id);
+            INSERT INTO memories_fts(content, category, tags, memory_id)
+            VALUES (NEW.content, NEW.category, NEW.tags, NEW.id);
         END;
 
         CREATE TRIGGER IF NOT EXISTS memories_ad AFTER DELETE ON memories BEGIN
@@ -129,8 +100,8 @@ pub fn init_db(conn: &Connection) -> SqliteResult<()> {
 
         CREATE TRIGGER IF NOT EXISTS memories_au AFTER UPDATE ON memories BEGIN
             DELETE FROM memories_fts WHERE memory_id = OLD.id;
-            INSERT INTO memories_fts(content, category, key, tags, memory_id)
-            VALUES (NEW.content, NEW.category, COALESCE(NEW.key, ''), NEW.tags, NEW.id);
+            INSERT INTO memories_fts(content, category, tags, memory_id)
+            VALUES (NEW.content, NEW.category, NEW.tags, NEW.id);
         END;
         "#,
     )?;
@@ -195,7 +166,7 @@ pub fn init_db(conn: &Connection) -> SqliteResult<()> {
         "#,
     )?;
     
-    // Create embedding cache table (to avoid re-embedding same content)
+    // Create embedding cache table
     conn.execute_batch(
         r#"
         CREATE TABLE IF NOT EXISTS embedding_cache (

@@ -24,7 +24,7 @@ pub const SCOPES: &[&str] = &["global", "session", "project"];
 pub const SOURCES: &[&str] = &["agent", "user", "system"];
 
 fn row_to_memory(row: &Row) -> rusqlite::Result<Memory> {
-    let embedding_blob: Option<Vec<u8>> = row.get(8)?;
+    let embedding_blob: Option<Vec<u8>> = row.get(7)?;
     let embedding = embedding_blob.map(|blob| {
         let float_count = blob.len() / 4;
         let mut vec = vec![0.0; float_count];
@@ -46,32 +46,26 @@ fn row_to_memory(row: &Row) -> rusqlite::Result<Memory> {
         id: row.get(0)?,
         session_id: row.get(1)?,
         category: row.get(2)?,
-        key: row.get(3)?,
-        content: row.get(4)?,
-        importance: row.get(5)?,
-        emotional_tone: row.get(6)?,
-        arousal: row.get(7)?,
+        content: row.get(3)?,
+        importance: row.get(4)?,
+        emotional_tone: row.get(5)?,
+        arousal: row.get(6)?,
         embedding,
-        embedding_model: row.get(9)?,
+        embedding_model: row.get(8)?,
+        embedding_created_at: row.get(9)?,
         tags,
         memory_type: row.get(11)?,
         access_count: row.get(12)?,
         last_accessed: row.get(13)?,
         created_at: row.get(14)?,
         updated_at: row.get(15)?,
-        consolidated: row.get::<_, i64>(16)? != 0,
-        last_consolidated: row.get(17)?,
-        is_synthesis: row.get::<_, i64>(26)? != 0,
-        synthesis_id: row.get(27)?,
-        synthesis_reasoning: row.get(28)?,
-        source: row.get(18)?,
-        source_tool: row.get(19)?,
-        scope: row.get(20)?,
-        deleted_at: row.get(21)?,
-        is_pinned: row.get::<_, i64>(22)? != 0,
-        memory_category: row.get(23)?,
-        last_ranked: row.get(24)?,
-        rank_source: row.get(25)?,
+        source: row.get(16)?,
+        scope: row.get(17)?,
+        deleted_at: row.get(18)?,
+        is_pinned: row.get::<_, i64>(19)? != 0,
+        memory_category: row.get(20)?,
+        last_ranked: row.get(21)?,
+        rank_source: row.get(22)?,
     })
 }
 
@@ -81,7 +75,6 @@ fn row_to_memory(row: &Row) -> rusqlite::Result<Memory> {
 pub struct MemoryInput {
     pub session_id: Option<String>,
     pub category: Option<String>,
-    pub key: Option<String>,
     pub content: String,
     pub importance: Option<f32>,
     pub emotional_tone: Option<f32>,
@@ -89,7 +82,6 @@ pub struct MemoryInput {
     pub tags: Option<Vec<String>>,
     pub memory_type: Option<String>,
     pub source: Option<String>,
-    pub source_tool: Option<String>,
     pub scope: Option<String>,
 }
 
@@ -196,26 +188,20 @@ pub struct Memory {
     pub id: String,
     pub session_id: Option<String>,
     pub category: String,
-    pub key: Option<String>,
     pub content: String,
     pub importance: f64,
     pub emotional_tone: f64,
     pub arousal: f64,
     pub embedding: Option<Vec<f32>>,
     pub embedding_model: Option<String>,
+    pub embedding_created_at: Option<String>,
     pub tags: Vec<String>,
     pub memory_type: String,
     pub access_count: i64,
     pub last_accessed: Option<String>,
     pub created_at: String,
     pub updated_at: String,
-    pub consolidated: bool,
-    pub last_consolidated: Option<String>,
-    pub is_synthesis: bool,
-    pub synthesis_id: Option<String>,
-    pub synthesis_reasoning: Option<String>,
     pub source: String,
-    pub source_tool: Option<String>,
     pub scope: String,
     pub deleted_at: Option<String>,
     pub is_pinned: bool,
@@ -413,7 +399,7 @@ impl Brain {
         let result = tokio::task::spawn_blocking(move || {
             let conn = conn.blocking_lock();
             let mut stmt = conn.prepare(
-                "SELECT id, session_id, category, key, content, importance, emotional_tone, arousal, embedding, embedding_model, tags, memory_type, access_count, last_accessed, created_at, updated_at, consolidated, last_consolidated, source, source_tool, scope, deleted_at, is_pinned, memory_category, last_ranked, rank_source, is_synthesis, synthesis_id, synthesis_reasoning FROM memories WHERE deleted_at IS NULL ORDER BY created_at DESC LIMIT ?1"
+                "SELECT id, session_id, category, content, importance, emotional_tone, arousal, embedding, embedding_model, embedding_created_at, tags, memory_type, access_count, last_accessed, created_at, updated_at, source, scope, deleted_at, is_pinned, memory_category, last_ranked, rank_source FROM memories WHERE deleted_at IS NULL ORDER BY created_at DESC LIMIT ?1"
             )?;
             let rows = stmt.query_map(params![limit], row_to_memory)?;
             rows.collect::<Result<Vec<_>, rusqlite::Error>>()
@@ -454,7 +440,7 @@ impl Brain {
         Ok(tokio::task::spawn_blocking(move || {
             let conn = conn.blocking_lock();
             let mut stmt = conn.prepare(
-                "SELECT id, session_id, category, key, content, importance, emotional_tone, arousal, embedding, embedding_model, tags, memory_type, access_count, last_accessed, created_at, updated_at, consolidated, last_consolidated, source, source_tool, scope, deleted_at, is_pinned, memory_category, last_ranked, rank_source, is_synthesis, synthesis_id, synthesis_reasoning FROM memories WHERE deleted_at IS NOT NULL ORDER BY deleted_at DESC LIMIT ?1"
+                "SELECT id, session_id, category, content, importance, emotional_tone, arousal, embedding, embedding_model, embedding_created_at, tags, memory_type, access_count, last_accessed, created_at, updated_at, source, scope, deleted_at, is_pinned, memory_category, last_ranked, rank_source FROM memories WHERE deleted_at IS NOT NULL ORDER BY deleted_at DESC LIMIT ?1"
             )?;
             let rows = stmt.query_map(params![limit], row_to_memory)?;
             rows.collect::<Result<Vec<_>, _>>()
@@ -492,7 +478,7 @@ impl Brain {
         Ok(tokio::task::spawn_blocking(move || {
             let conn = conn.blocking_lock();
             let mut stmt = conn.prepare(
-                "SELECT id, session_id, category, key, content, importance, emotional_tone, arousal, embedding, embedding_model, tags, memory_type, access_count, last_accessed, created_at, updated_at, consolidated, last_consolidated, source, source_tool, scope, deleted_at, is_pinned, memory_category, last_ranked, rank_source, is_synthesis, synthesis_id, synthesis_reasoning FROM memories WHERE deleted_at IS NULL AND content LIKE ?1 ORDER BY importance DESC LIMIT ?2"
+                "SELECT id, session_id, category, content, importance, emotional_tone, arousal, embedding, embedding_model, embedding_created_at, tags, memory_type, access_count, last_accessed, created_at, updated_at, source, scope, deleted_at, is_pinned, memory_category, last_ranked, rank_source FROM memories WHERE deleted_at IS NULL AND content LIKE ?1 ORDER BY importance DESC LIMIT ?2"
             )?;
             let pattern = format!("%{}%", query_str);
             let rows = stmt.query_map(params![pattern, limit], row_to_memory)?;
@@ -777,23 +763,10 @@ impl Brain {
         Ok(tokio::task::spawn_blocking(move || {
             let conn = conn.blocking_lock();
             let mut stmt = conn.prepare(
-                "SELECT id, session_id, category, key, content, importance, emotional_tone, arousal, embedding, embedding_model, tags, memory_type, access_count, last_accessed, created_at, updated_at, consolidated, last_consolidated, source, source_tool, scope, deleted_at, is_pinned, memory_category, last_ranked, rank_source, is_synthesis, synthesis_id, synthesis_reasoning FROM memories WHERE deleted_at IS NULL AND embedding IS NOT NULL ORDER BY created_at DESC LIMIT ?1 OFFSET ?2"
+                "SELECT id, session_id, category, content, importance, emotional_tone, arousal, embedding, embedding_model, embedding_created_at, tags, memory_type, access_count, last_accessed, created_at, updated_at, source, scope, deleted_at, is_pinned, memory_category, last_ranked, rank_source FROM memories WHERE deleted_at IS NULL AND embedding IS NOT NULL ORDER BY created_at DESC LIMIT ?1 OFFSET ?2"
             )?;
             let rows = stmt.query_map(params![limit, offset], row_to_memory)?;
             rows.collect::<Result<Vec<_>, _>>()
-        }).await??)
-    }
-
-    pub async fn consolidate_memories(&self) -> Result<i64> {
-        let conn = self.conn.clone();
-        Ok(tokio::task::spawn_blocking(move || {
-            let conn = conn.blocking_lock();
-            let now = Utc::now().to_rfc3339();
-            let count = conn.execute(
-                "UPDATE memories SET consolidated = 1, last_consolidated = ?1 WHERE consolidated = 0 AND importance > 0.7",
-                params![now],
-            )?;
-            Ok::<_, rusqlite::Error>(count as i64)
         }).await??)
     }
 
@@ -804,7 +777,7 @@ impl Brain {
         Ok(tokio::task::spawn_blocking(move || {
             let conn = conn.blocking_lock();
             let mut stmt = conn.prepare(
-                "SELECT id, session_id, category, key, content, importance, emotional_tone, arousal, embedding, embedding_model, tags, memory_type, access_count, last_accessed, created_at, updated_at, consolidated, last_consolidated, source, source_tool, scope, deleted_at, is_pinned, memory_category, last_ranked, rank_source, is_synthesis, synthesis_id, synthesis_reasoning FROM memories WHERE deleted_at IS NULL AND category = ?1 ORDER BY importance DESC, created_at DESC LIMIT ?2"
+                "SELECT id, session_id, category, content, importance, emotional_tone, arousal, embedding, embedding_model, embedding_created_at, tags, memory_type, access_count, last_accessed, created_at, updated_at, source, scope, deleted_at, is_pinned, memory_category, last_ranked, rank_source FROM memories WHERE deleted_at IS NULL AND category = ?1 ORDER BY importance DESC, created_at DESC LIMIT ?2"
             )?;
             let rows = stmt.query_map(params![category, limit], row_to_memory)?;
             rows.collect::<Result<Vec<_>, _>>()
@@ -879,7 +852,7 @@ impl Brain {
 
             if let Some((blob, model)) = emb_blob {
                 conn.execute(
-                    "INSERT INTO memories (id, session_id, category, content, importance, emotional_tone, arousal, embedding, embedding_model, embedding_created_at, tags, memory_type, access_count, created_at, updated_at, consolidated, source, scope) VALUES (?1, ?2, ?3, ?4, ?5, ?6, ?7, ?8, ?9, ?10, ?11, ?12, 0, ?13, ?14, 0, 'agent', 'global')",
+                    "INSERT INTO memories (id, session_id, category, content, importance, emotional_tone, arousal, embedding, embedding_model, embedding_created_at, tags, memory_type, access_count, created_at, updated_at, source, scope) VALUES (?1, ?2, ?3, ?4, ?5, ?6, ?7, ?8, ?9, ?10, ?11, ?12, 0, ?13, ?14, 'agent', 'global')",
                     rusqlite::params![id_for_task, session_id_for_task, &category, &content, importance_f64, valence_f64, arousal_f64, &blob, &model, &now, &tags_json, &memory_type, &now, &now],
                 ).map_err(|e| {
                     tracing::error!("SQLite INSERT error (with embedding): {}", e);
@@ -887,7 +860,7 @@ impl Brain {
                 })?;
             } else {
                 conn.execute(
-                    "INSERT INTO memories (id, session_id, category, content, importance, emotional_tone, arousal, tags, memory_type, access_count, created_at, updated_at, consolidated, source, scope) VALUES (?1, ?2, ?3, ?4, ?5, ?6, ?7, ?8, ?9, 0, ?10, ?11, 0, 'agent', 'global')",
+                    "INSERT INTO memories (id, session_id, category, content, importance, emotional_tone, arousal, tags, memory_type, access_count, created_at, updated_at, source, scope) VALUES (?1, ?2, ?3, ?4, ?5, ?6, ?7, ?8, ?9, 0, ?10, ?11, 'agent', 'global')",
                     rusqlite::params![id_for_task, session_id_for_task, &category, &content, importance_f64, valence_f64, arousal_f64, &tags_json, &memory_type, &now, &now],
                 ).map_err(|e| {
                     tracing::error!("SQLite INSERT error (no embedding): {}", e);
@@ -906,7 +879,7 @@ impl Brain {
         let result = tokio::task::spawn_blocking(move || {
             let conn = conn.blocking_lock();
             conn.query_row(
-                "SELECT id, session_id, category, key, content, importance, emotional_tone, arousal, embedding, embedding_model, tags, memory_type, access_count, last_accessed, created_at, updated_at, consolidated, last_consolidated, source, source_tool, scope, deleted_at, is_pinned, memory_category, last_ranked, rank_source, is_synthesis, synthesis_id, synthesis_reasoning FROM memories WHERE id = ?1 AND deleted_at IS NULL",
+                "SELECT id, session_id, category, content, importance, emotional_tone, arousal, embedding, embedding_model, embedding_created_at, tags, memory_type, access_count, last_accessed, created_at, updated_at, source, scope, deleted_at, is_pinned, memory_category, last_ranked, rank_source FROM memories WHERE id = ?1 AND deleted_at IS NULL",
                 params![id],
                 row_to_memory,
             )
@@ -920,7 +893,7 @@ impl Brain {
         let result = tokio::task::spawn_blocking(move || {
             let conn = conn.blocking_lock();
             let mut stmt = conn.prepare(
-                "SELECT id, session_id, category, key, content, importance, emotional_tone, arousal, embedding, embedding_model, tags, memory_type, access_count, last_accessed, created_at, updated_at, consolidated, last_consolidated, source, source_tool, scope, deleted_at, is_pinned, memory_category, last_ranked, rank_source, is_synthesis, synthesis_id, synthesis_reasoning FROM memories WHERE id = ?1 AND deleted_at IS NULL"
+                "SELECT id, session_id, category, content, importance, emotional_tone, arousal, embedding, embedding_model, embedding_created_at, tags, memory_type, access_count, last_accessed, created_at, updated_at, source, scope, deleted_at, is_pinned, memory_category, last_ranked, rank_source FROM memories WHERE id = ?1 AND deleted_at IS NULL"
             )?;
             let result = stmt.query_row(params![id], row_to_memory);
             match result {
@@ -1072,39 +1045,33 @@ impl Brain {
                     let conn = conn.blocking_lock();
                     let pattern = format!("%{}%", query_str.to_lowercase());
                     let mut stmt = conn.prepare(
-                        "SELECT id, session_id, category, key, content, importance, emotional_tone, arousal, embedding, embedding_model, tags, memory_type, access_count, last_accessed, created_at, updated_at, consolidated, last_consolidated, source, source_tool, scope, deleted_at, is_pinned, memory_category, last_ranked, rank_source, is_synthesis, synthesis_id, synthesis_reasoning FROM memories WHERE deleted_at IS NULL AND LOWER(content) LIKE ?1 ORDER BY importance DESC LIMIT 50"
+                        "SELECT id, session_id, category, content, importance, emotional_tone, arousal, embedding, embedding_model, embedding_created_at, tags, memory_type, access_count, last_accessed, created_at, updated_at, source, scope, deleted_at, is_pinned, memory_category, last_ranked, rank_source FROM memories WHERE deleted_at IS NULL AND LOWER(content) LIKE ?1 ORDER BY importance DESC LIMIT 50"
                     )?;
                     let rows = stmt.query_map(params![pattern], |row| {
                         Ok(Memory {
                             id: row.get(0)?,
                             session_id: row.get(1)?,
                             category: row.get(2)?,
-                            key: row.get(3)?,
-                            content: row.get(4)?,
-                            importance: row.get(5)?,
-                            emotional_tone: row.get(6)?,
-                            arousal: row.get(7)?,
+                            content: row.get(3)?,
+                            importance: row.get(4)?,
+                            emotional_tone: row.get(5)?,
+                            arousal: row.get(6)?,
                             embedding: None,
-                            embedding_model: row.get(9)?,
+                            embedding_model: row.get(8)?,
+                            embedding_created_at: row.get(9)?,
                             tags: serde_json::from_str(&row.get::<_, String>(10)?).unwrap_or_default(),
                             memory_type: row.get(11)?,
                             access_count: row.get(12)?,
                             last_accessed: row.get(13)?,
                             created_at: row.get(14)?,
                             updated_at: row.get(15)?,
-                            consolidated: row.get::<_, i64>(16)? != 0,
-                            last_consolidated: row.get(17)?,
-                            source: row.get(18)?,
-                            source_tool: row.get(19)?,
-                            scope: row.get(20)?,
-                            deleted_at: row.get(21)?,
-                            is_pinned: row.get::<_, i64>(22).unwrap_or(0) != 0,
-                            memory_category: row.get::<_, String>(23).unwrap_or_else(|_| "general".to_string()),
-                            last_ranked: row.get(24).ok(),
-                            rank_source: row.get(25).ok(),
-                            is_synthesis: row.get::<_, i64>(26).unwrap_or(0) != 0,
-                            synthesis_id: row.get(27).ok(),
-                            synthesis_reasoning: row.get(28).ok(),
+                            source: row.get(16)?,
+                            scope: row.get(17)?,
+                            deleted_at: row.get(18)?,
+                            is_pinned: row.get::<_, i64>(19).unwrap_or(0) != 0,
+                            memory_category: row.get::<_, String>(20).unwrap_or_else(|_| "general".to_string()),
+                            last_ranked: row.get(21).ok(),
+                            rank_source: row.get(22).ok(),
                         })
                     })?;
                     rows.collect::<Result<Vec<_>, _>>()
@@ -1142,10 +1109,10 @@ impl Brain {
                 "memory_type": m.memory_type,
                 "category": m.category,
                 "embedding_model": m.embedding_model,
+                "embedding_created_at": m.embedding_created_at,
                 "access_count": m.access_count,
                 "created_at": m.created_at,
                 "updated_at": m.updated_at,
-                "consolidated": m.consolidated,
                 "is_pinned": m.is_pinned,
                 "memory_category": m.memory_category,
                 "last_ranked": m.last_ranked,
@@ -1441,7 +1408,7 @@ impl Brain {
             ).unwrap_or(0);
 
             let active_memories: i64 = conn.query_row(
-                "SELECT COUNT(*) FROM memories WHERE deleted_at IS NULL AND consolidated = 0",
+                "SELECT COUNT(*) FROM memories WHERE deleted_at IS NULL AND embedding IS NOT NULL",
                 [],
                 |row| row.get(0),
             ).unwrap_or(0);
@@ -1623,20 +1590,6 @@ impl Brain {
 
             let params_ref: Vec<&dyn rusqlite::ToSql> = params.iter().map(|p| p.as_ref()).collect();
             conn.execute(&sql, params_ref.as_slice())?;
-            Ok::<_, rusqlite::Error>(())
-        }).await??)
-    }
-
-    pub async fn mark_memory_consolidated(&self, id: &str) -> Result<()> {
-        let conn = self.conn.clone();
-        let id = id.to_string();
-        let now = chrono::Utc::now().to_rfc3339();
-        Ok(tokio::task::spawn_blocking(move || {
-            let conn = conn.blocking_lock();
-            conn.execute(
-                "UPDATE memories SET consolidated = 1, last_consolidated = ?1 WHERE id = ?2",
-                params![now, id],
-            )?;
             Ok::<_, rusqlite::Error>(())
         }).await??)
     }

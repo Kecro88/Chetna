@@ -503,7 +503,16 @@ impl McpServer {
 
                 let mut created = Vec::new();
                 let mut errors = Vec::new();
-                let memories_vec = memories.as_ref().expect("memories should be present");
+                let memories_vec = match memories.as_ref() {
+                    Some(v) => v,
+                    None => {
+                        return McpResponse { 
+                            result: None, 
+                            error: Some("memories should be present".to_string()), 
+                            id: request.id 
+                        };
+                    }
+                };
 
                 for (i, mem) in memories_vec.iter().enumerate() {
                     let content = mem.get("content").and_then(|v| v.as_str()).unwrap_or("");

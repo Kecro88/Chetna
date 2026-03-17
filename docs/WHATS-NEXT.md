@@ -254,6 +254,10 @@ WHERE embedding IS NOT NULL AND deleted_at IS NULL;
 -- Unused legacy columns (from session_cache table)
 DROP TABLE IF EXISTS session_cache;
 
+-- Unused tables (never populated)
+DROP TABLE IF EXISTS multimodal_memories;  -- Never used, unimplemented feature
+DROP TABLE IF EXISTS session_cache;
+
 -- Unused columns in memories table
 ALTER TABLE memories DROP COLUMN IF EXISTS consolidated;
 ALTER TABLE memories DROP COLUMN IF EXISTS last_consolidated;
@@ -362,16 +366,187 @@ POST /api/config          # Updates config (embedding, llm, user settings)
 
 ---
 
-## Priority Matrix
+## Enterprise Production Hardening (v0.4.0)
+
+**Goal:** "Doesn't crash" - suitable for production AI agents in enterprise.
+
+**Philosophy:** Security and reliability before features. Every enterprise needs these.
+
+### P0: Security & Reliability (8.5 hours)
+
+| # | Task | Effort | Status |
+|---|------|--------|--------|
+| 1 | **API Key Authentication** | 1h | 📋 Planned |
+| 2 | **Health Check Endpoint** | 30min | 📋 Planned |
+| 3 | **Ollama Fallback Handling** | 2h | 📋 Planned |
+| 4 | **Graceful Error Responses** | 1h | 📋 Planned |
+| 5 | **Request Validation** | 1h | 📋 Planned |
+| 6 | **Graceful Shutdown** | 30min | 📋 Planned |
+
+#### 1. API Key Authentication (1 hour)
+
+**Design:** Opt-in, not opt-out.
+
+```bash
+# .env (development - no auth)
+CHETNA_AUTH_REQUIRED=false
+
+# .env (production - auth required)
+CHETNA_AUTH_REQUIRED=true
+CHETNA_API_KEY=your-secret-key-min-32-chars
+```
+
+**Behavior:**
+- If `CHETNA_AUTH_REQUIRED=false`: No auth checks (dev mode)
+- If `CHETNA_AUTH_REQUIRED=true`: All requests need `Authorization: Bearer <key>`
+
+**Public endpoints (no auth always):**
+- `GET /api/health` - Health check
+- `GET /api/status` - Connection status
+- `GET /api/memory/search` - Read-only search
+
+**Protected endpoints:**
+- All memory CRUD operations
+- All session operations
+- Stats (if sensitive)
+
+---
+
+#### 2. Health Check Endpoint (30 min)
+
+```rust
+// GET /api/health
+
+// Response when healthy:
+{
+    "status": "healthy",
+    "version": "0.4.0",
+    "database": "connected",
+    "ollama": "connected",
+    "uptime_seconds": 3600
+}
+
+// Response when degraded:
+{
+    "status": "degraded",
+    "version": "0.4.0", 
+    "database": "connected",
+    "ollama": "disconnected",
+    "uptime_seconds": 3600,
+    "message": "Semantic search unavailable. Keyword search works."
+}
+```
+
+**Use case:** Kubernetes liveness/readiness probes, monitoring systems.
+
+---
+
+#### 3. Ollama Fallback Handling (2 hours)
+
+**Current behavior:** If Ollama down, everything fails with cryptic error.
+
+**New behavior:**
+
+```rust
+pub async fn embed(&self, text: &str) -> Result<Embedding> {
+    match self.embed_ollama(text).await {
+        Ok(v) => Ok(v),
+        Err(e) => {
+            // Log but don't panic
+            tracing::warn!("Ollama unavailable: {}", e);
+            
+            // Return clear error
+            Err(anyhow!(
+                "Embedding unavailable. Ollama may be down. \
+                 Check /api/status for details. \
+                 Error: {}",
+                e
+            ))
+        }
+    }
+}
+```
+
+**Key principle:** Don't auto-fallback. Let caller decide:
+- Memory creation: Fail (can't create without embedding)
+- Search: Return keyword-only results with warning
+
+---
+
+#### 4. Graceful Error Responses (1 hour)
+
+**Current:** `500 Internal Server Error` with stack traces
+
+**New format:**
+
+```json
+// 400 Bad Request
+{
+    "error": "invalid_request",
+    "message": "Memory content exceeds maximum length of 50000 characters",
+    "field": "content"
+}
+
+// 401 Unauthorized
+{
+    "error": "unauthorized", 
+    "message": "Valid API key required"
+}
+
+// 404 Not Found
+{
+    "error": "not_found",
+    "message": "Memory not found",
+    "id": "memory-123"
+}
+
+// 503 Service Unavailable  
+{
+    "error": "service_unavailable",
+    "message": "Embedding service unavailable. Ollama may be down.",
+    "can_retry": true
+}
+```
+
+---
+
+#### 5. Request Validation (1 hour)
+
+Validate all inputs:
+- Content length: max 50,000 chars
+- Tags: max 50, each max 100 chars
+- Required fields present
+- Valid JSON where expected
+- SQL injection prevention (parameterized queries already used ✅)
+
+---
+
+#### 6. Graceful Shutdown (30 min)
+
+- Handle SIGINT/SIGTERM
+- Close database connections
+- Stop scheduler
+- Complete in-flight requests (with timeout)
+- Already partially implemented - verify completeness
+
+---
+
+## Priority Matrix (Updated)
 
 | Priority | Task | Effort | Impact | Status |
 |----------|------|--------|--------|--------|
-| P0 | Integration Tests | 8h | High (enables safe development) | 📋 Planned |
-| P1 | SQL Index Optimization | 2h | Medium (10x query speed) | 📋 Planned |
-| P2 | Database Cleanup | 3h | Medium (reduces complexity) | 📋 Planned |
-| P3 | Config API Consolidation | 2h | Low (cleaner API) | 📋 Planned |
+| P0 | API Key Authentication | 1h | High (security) | 📋 Planned |
+| P0 | Health Check Endpoint | 30min | High (observability) | 📋 Planned |
+| P0 | Ollama Fallback | 2h | High (reliability) | 📋 Planned |
+| P0 | Graceful Errors | 1h | High (DX) | 📋 Planned |
+| P0 | Request Validation | 1h | Medium (security) | 📋 Planned |
+| P0 | Graceful Shutdown | 30min | Medium (reliability) | 📋 Planned |
+| P1 | Integration Tests | 8h | High | 📋 Planned |
+| P1 | SQL Index Optimization | 2h | Medium | 📋 Planned |
+| P2 | Database Cleanup | 3h | Medium | 📋 Planned |
+| P2 | Config API Consolidation | 2h | Low | 📋 Planned |
 
-**Total:** 15 hours to production-ready v0.4.0
+**Total:** ~21 hours to production-ready v0.4.0
 
 ---
 
@@ -398,10 +573,21 @@ POST /api/config          # Updates config (embedding, llm, user settings)
 - ✅ Single install script works
 - ✅ Documentation comprehensive
 - ✅ Lean codebase
+- ✅ Recall with explanation implemented
+- ✅ Connection monitoring implemented
+- ✅ HTTP timeout implemented
+- ⚠️ No API authentication
+- ⚠️ No dedicated health check endpoint
 - ⚠️ No test coverage
 - ⚠️ Some unused schema elements
 
 ### Target State (v0.4.0)
+- [ ] API key authentication (opt-in)
+- [ ] Health check endpoint at /api/health
+- [ ] Graceful Ollama fallback (no crashes)
+- [ ] Proper error responses (no stack traces)
+- [ ] Input validation
+- [ ] Graceful shutdown
 - [ ] 80% test coverage on core operations
 - [ ] Zero unused tables in schema
 - [ ] Config API simplified (7 → 2 endpoints)
@@ -470,3 +656,4 @@ Before adding any feature, ask:
 
 *Last updated: 2026-03-18*  
 *Version: 0.4.0-planning*
+*Status: Enterprise production hardening*
